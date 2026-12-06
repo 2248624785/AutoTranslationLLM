@@ -1,0 +1,20 @@
+.lt-bilingual-block {
+  display: block;
+  margin-top: 0.35em;
+  margin-bottom: 0.25em;
+  font-size: 0.94em;
+  line-height: 1.6;
+  color: inherit;
+  opacity: 0.88;
+  border-top: 1px dashed rgba(100, 116, 139, 0.3);
+  padding-top: 0.28em;
+}
+
+span.lt-bilingual-block {
+  display: inline-block;
+  margin-left: 0.4em;
+  margin-top: 0;
+  border-top: none;
+  padding-top: 0;
+  opacity: 0.85;
+}

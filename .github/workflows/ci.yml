@@ -1,0 +1,61 @@
+name: CI — Build, Lint & Package AutoTranslationLLM
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  verify-and-build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npm run lint
+
+      - name: Run unit & manifest tests
+        run: npx tsx --test src/lib/*.test.ts
+
+      - name: Build extension packages (.zip, .xpi, .crx) and web workbench
+        env:
+          CRX_PRIVATE_KEY_PEM: ${{ secrets.CRX_PRIVATE_KEY_PEM }}
+        run: npm run build
+
+      - name: Verify ZIP / XPI / CRX binary headers
+        run: |
+          python3 -c '
+          import zipfile, pathlib
+          for ext in ("zip", "xpi"):
+              p = pathlib.Path(f"public/downloads/autotranslationllm.{ext}")
+              with zipfile.ZipFile(p) as zf:
+                  assert zf.testzip() is None, f"Corrupt {p}"
+                  assert "manifest.json" in zf.namelist()
+          crx = pathlib.Path("public/downloads/autotranslationllm.crx").read_bytes()
+          assert crx[:8] == b"Cr24\x03\x00\x00\x00", "Invalid CRX3 header"
+          print("Verified .zip, .xpi, and .crx packages successfully.")
+          '
+
+      - name: Upload packaged extension artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: autotranslationllm-packages
+          path: |
+            public/downloads/autotranslationllm.zip
+            public/downloads/autotranslationllm.xpi
+            public/downloads/autotranslationllm.crx
+            public/downloads/packages.json
+          if-no-files-found: error

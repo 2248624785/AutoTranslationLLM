@@ -1,0 +1,6 @@
+{
+  "name": "LocalTranslate MV2",
+  "description": "Manifest V2 浏览器网页翻译扩展与工作台，使用 OpenAI 兼容 API 连接本地大语言模型，兼容 Firefox 140 与 Chromium 120。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

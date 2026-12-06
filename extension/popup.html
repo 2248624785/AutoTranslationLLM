@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AutoTranslationLLM — 网页翻译</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="popup-root">
+      <header class="popup-header">
+        <div class="brand-row">
+          <svg class="brand-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path
+              d="M4 5h7M7.5 3v2m-2.5 0c0 3.5 2 6.5 5 8m-3-3c-1.5 1.8-3 3-4.5 3.8M13 19l3.5-9 3.5 9m-6-2.5h5"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+          <span class="title">AutoTranslationLLM</span>
+        </div>
+        <div class="header-actions">
+          <button id="btn-theme" class="icon-btn" type="button" title="切换深色/浅色主题" aria-label="切换深色/浅色主题">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+            </svg>
+          </button>
+          <button id="btn-options" class="icon-btn" type="button" title="打开模型与 API 设置" aria-label="打开模型与 API 设置">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+            </svg>
+          </button>
+          <button id="btn-close" class="icon-btn" type="button" title="关闭弹窗" aria-label="关闭弹窗">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+              <path d="M18 6 6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <section class="lang-section">
+        <div class="lang-field">
+          <label for="select-source" class="field-label">源语言 <span id="detected-hint" class="detected-hint"></span></label>
+          <select id="select-source" class="native-select"></select>
+        </div>
+        <span class="lang-arrow" aria-hidden="true">→</span>
+        <div class="lang-field">
+          <label for="select-target" class="field-label">目标语言</label>
+          <select id="select-target" class="native-select"></select>
+        </div>
+      </section>
+
+      <div id="error-banner" class="error-banner hidden" role="alert">
+        <div id="error-text" class="error-text"></div>
+        <button id="btn-error-settings" class="link-btn" type="button">检查 API 设置</button>
+      </div>
+
+      <section id="panel-idle" class="action-section">
+        <div class="mode-row">
+          <span class="mode-label">展示模式</span>
+          <div class="segmented" role="group" aria-label="展示模式">
+            <button type="button" class="seg-btn active" data-pref-mode="replace">替换原文</button>
+            <button type="button" class="seg-btn" data-pref-mode="bilingual">双语对照</button>
+          </div>
+        </div>
+        <button id="btn-translate" class="primary-btn" type="button">翻译此页</button>
+      </section>
+
+      <section id="panel-translating" class="action-section hidden">
+        <div class="progress-meta">
+          <span>正在调用本地模型翻译</span>
+          <span id="progress-count" class="tabular">0 / 0</span>
+        </div>
+        <div class="progress-track">
+          <div id="progress-fill" class="progress-fill"></div>
+        </div>
+        <button id="btn-cancel" class="secondary-btn" type="button">取消翻译</button>
+      </section>
+
+      <section id="panel-translated" class="action-section hidden">
+        <div class="segmented three-col" role="group" aria-label="译文显示切换">
+          <button type="button" class="seg-btn" data-view-mode="replace">显示译文</button>
+          <button type="button" class="seg-btn" data-view-mode="bilingual">双语对照</button>
+          <button type="button" class="seg-btn" data-view-mode="original">显示原文</button>
+        </div>
+      </section>
+
+      <section class="prefs-section">
+        <label class="checkbox-row">
+          <input id="chk-always-lang" type="checkbox" />
+          <span id="lbl-always-lang">始终翻译检测到的语言网页</span>
+        </label>
+        <label class="checkbox-row">
+          <input id="chk-never-domain" type="checkbox" />
+          <span id="lbl-never-domain">一律不翻译此网站</span>
+        </label>
+      </section>
+
+      <footer class="popup-footer">
+        <span id="footer-model-info" class="model-info" title="当前模型与端点"></span>
+        <button id="btn-footer-options" class="link-btn" type="button">参数设置</button>
+      </footer>
+    </div>
+
+    <script src="shared/config.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>
