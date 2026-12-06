@@ -20,16 +20,21 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: '22'
-          cache: 'npm'
+          package-manager-cache: false
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
 
       - name: Verify lint & tests
         run: |
@@ -42,23 +47,33 @@ jobs:
         run: npm run build
 
       - name: Sign Firefox .xpi via Mozilla AMO API (if secrets configured)
-        if: ${{ secrets.AMO_JWT_ISSUER != '' && secrets.AMO_JWT_SECRET != '' }}
         env:
           AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
           AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
           AMO_CHANNEL: unlisted
-        run: npm run sign:xpi
+        run: |
+          if [ -n "$AMO_JWT_ISSUER" ] && [ -n "$AMO_JWT_SECRET" ]; then
+            npm run sign:xpi
+          else
+            echo "AMO_JWT_ISSUER / AMO_JWT_SECRET not configured; skipping AMO signing."
+          fi
 
       - name: Publish GitHub Release assets
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
-          generate_release_notes: true
-          files: |
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          FILES=(
             public/downloads/autotranslationllm.zip
             public/downloads/autotranslationllm.crx
             public/downloads/autotranslationllm.xpi
-            public/downloads/autotranslationllm-signed.xpi
             public/downloads/packages.json
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          )
+          if [ -f public/downloads/autotranslationllm-signed.xpi ]; then
+            FILES+=(public/downloads/autotranslationllm-signed.xpi)
+          fi
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${FILES[@]}" --clobber
+          else
+            gh release create "$RELEASE_TAG" "${FILES[@]}" --title "AutoTranslationLLM $RELEASE_TAG" --generate-notes
+          fi
