@@ -17,6 +17,7 @@ import {
   LANGUAGES,
   buildChatCompletionsPayload,
   createSegmentBatches,
+  extractChatResponseText,
   getLanguageLabel,
   normalizeChatCompletionsUrl,
   parseTranslatedSegments,
@@ -181,9 +182,8 @@ export default function BrowserSimulator({
           throw new Error(`HTTP ${resp.status} ${resp.statusText}${txt ? ': ' + txt.slice(0, 120) : ''}`);
         }
         const json = await resp.json();
-        const content =
-          json?.choices?.[0]?.message?.content ?? json?.choices?.[0]?.text ?? json?.response ?? '';
-        const parsed = parseTranslatedSegments(String(content), batch.segments);
+        const content = extractChatResponseText(json);
+        const parsed = parseTranslatedSegments(content, batch.segments);
 
         const nextPatch: Record<number, string> = {};
         for (const seg of batch.segments) {

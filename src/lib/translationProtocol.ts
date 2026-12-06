@@ -354,6 +354,48 @@ export function buildChatCompletionsPayload(
   };
 }
 
+export function stripThinkingTags(text: string): string {
+  return String(text || '')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<\|channel>thought[\s\S]*?<channel\|>/gi, '')
+    .replace(/<think>[\s\S]*$/gi, '')
+    .replace(/<\|channel>thought[\s\S]*$/gi, '')
+    .trim();
+}
+
+export function extractChatResponseText(json: unknown): string {
+  const data = json as {
+    choices?: Array<{
+      text?: string;
+      message?: {
+        content?: string | Array<{ text?: string } | string> | null;
+        reasoning_content?: string;
+        reasoning?: string;
+      };
+    }>;
+    response?: string;
+  };
+  const choice = data?.choices?.[0];
+  let raw = '';
+  if (choice?.message) {
+    const msg = choice.message;
+    if (typeof msg.content === 'string') {
+      raw = msg.content.trim() ? msg.content : msg.reasoning_content || msg.reasoning || msg.content;
+    } else if (Array.isArray(msg.content)) {
+      raw = msg.content
+        .map((p) => (typeof p === 'string' ? p : p?.text || ''))
+        .join('');
+    } else if (msg.content == null) {
+      raw = msg.reasoning_content || msg.reasoning || '';
+    }
+  } else if (typeof choice?.text === 'string') {
+    raw = choice.text;
+  } else if (typeof data?.response === 'string') {
+    raw = data.response;
+  }
+  return stripThinkingTags(raw);
+}
+
 export function detectSampleTextLanguage(text: string): string {
   const sample = text.slice(0, 600);
   if (/[\u3040-\u309f\u30a0-\u30ff]/.test(sample)) return 'ja_JP';

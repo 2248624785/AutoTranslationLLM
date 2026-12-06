@@ -1,4 +1,4 @@
-/* Background service worker/event page for AutoTranslationLLM MV2 */
+/* Background page for AutoTranslationLLM MV2 */
 (function () {
   'use strict';
 
@@ -25,6 +25,17 @@
     return headers;
   }
 
+  function extractDeltaContent(delta) {
+    if (!delta) return '';
+    if (typeof delta.content === 'string') return delta.content;
+    if (Array.isArray(delta.content)) {
+      return delta.content
+        .map((part) => (typeof part === 'string' ? part : part && part.text ? part.text : ''))
+        .join('');
+    }
+    return '';
+  }
+
   async function parseSseStream(response) {
     if (!response.body || typeof response.body.getReader !== 'function') {
       const json = await response.json();
@@ -36,28 +47,49 @@
     let buffer = '';
     let content = '';
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() || '';
+    const processLine = (rawLine) => {
+      const line = rawLine.trim();
+      if (!line || !line.startsWith('data:')) return;
+      const payload = line.slice(5).trim();
+      if (payload === '[DONE]') return;
+      try {
+        const chunk = JSON.parse(payload);
+        const choice = chunk && chunk.choices && chunk.choices[0];
+        if (!choice) return;
+        const deltaText = extractDeltaContent(choice.delta);
+        if (deltaText) {
+          content += deltaText;
+        } else if (typeof choice.text === 'string') {
+          content += choice.text;
+        }
+      } catch (_) {
+        // Ignore malformed keep-alive or partial SSE lines
+      }
+    };
 
-      for (const rawLine of lines) {
-        const line = rawLine.trim();
-        if (!line || !line.startsWith('data:')) continue;
-        const payload = line.slice(5).trim();
-        if (payload === '[DONE]') continue;
-        try {
-          const chunk = JSON.parse(payload);
-          const delta = chunk && chunk.choices && chunk.choices[0] && chunk.choices[0].delta;
-          if (delta && typeof delta.content === 'string') {
-            content += delta.content;
-          }
-        } catch (_) {
-          // Ignore malformed keep-alive or partial SSE lines
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) {
+          buffer += decoder.decode();
+          break;
+        }
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() || '';
+        for (const rawLine of lines) {
+          processLine(rawLine);
         }
       }
+      if (buffer.trim()) {
+        for (const rawLine of buffer.split(/\r?\n/)) {
+          processLine(rawLine);
+        }
+      }
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch (_) {}
     }
 
     return content;
@@ -65,8 +97,30 @@
 
   function extractMessageText(json) {
     const choice = json && json.choices && json.choices[0];
-    if (choice && choice.message && typeof choice.message.content === 'string') {
-      return choice.message.content;
+    if (choice && choice.message) {
+      const msg = choice.message;
+      if (typeof msg.content === 'string') {
+        if (msg.content.trim()) return msg.content;
+        // Fallback when thinking/reasoning filled reasoning_content instead of content
+        if (typeof msg.reasoning_content === 'string' && msg.reasoning_content.trim()) {
+          return msg.reasoning_content;
+        }
+        return msg.content;
+      }
+      if (Array.isArray(msg.content)) {
+        return msg.content
+          .map((part) => (typeof part === 'string' ? part : part && part.text ? part.text : ''))
+          .join('');
+      }
+      if (msg.content == null) {
+        if (typeof msg.reasoning_content === 'string' && msg.reasoning_content.trim()) {
+          return msg.reasoning_content;
+        }
+        if (typeof msg.reasoning === 'string' && msg.reasoning.trim()) {
+          return msg.reasoning;
+        }
+        return '';
+      }
     }
     if (choice && typeof choice.text === 'string') {
       return choice.text;
@@ -80,10 +134,27 @@
   function stripThinkingTags(text) {
     return String(text || '')
       .replace(/<think>[\s\S]*?<\/think>/gi, '')
+      .replace(/<\|channel>thought[\s\S]*?<channel\|>/gi, '')
+      .replace(/<think>[\s\S]*$/gi, '')
+      .replace(/<\|channel>thought[\s\S]*$/gi, '')
       .trim();
   }
 
-  async function callOpenAiTranslate({ text, targetLang, sourceLang, tabId, requestId }) {
+  function registerController(tabId, controller) {
+    if (tabId == null) return;
+    if (!activeControllers.has(tabId)) {
+      activeControllers.set(tabId, new Set());
+    }
+    activeControllers.get(tabId).add(controller);
+  }
+
+  function unregisterController(tabId, controller) {
+    if (tabId != null && activeControllers.has(tabId)) {
+      activeControllers.get(tabId).delete(controller);
+    }
+  }
+
+  async function callOpenAiTranslate({ text, targetLang, sourceLang, tabId, externalController }) {
     const config = await loadConfig();
     const url = normalizeChatCompletionsUrl(config.apiBaseUrl);
     const targetLabel = getLanguageLabel(targetLang || config.targetLang);
@@ -116,17 +187,15 @@
       payload.reasoning_effort = config.reasoningEffort;
     }
 
-    const controller = new AbortController();
+    const controller = externalController || new AbortController();
     const timeoutMs = Math.max(5000, Number(config.timeoutSec || 360) * 1000);
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
 
-    const key = tabId != null ? `${tabId}:${requestId || Date.now()}` : null;
-    if (key) {
-      if (!activeControllers.has(tabId)) {
-        activeControllers.set(tabId, new Set());
-      }
-      activeControllers.get(tabId).add(controller);
-    }
+    registerController(tabId, controller);
 
     try {
       const response = await fetch(url, {
@@ -142,19 +211,25 @@
       }
 
       const rawOutput = useStream ? await parseSseStream(response) : extractMessageText(await response.json());
-      return stripThinkingTags(rawOutput);
+      const cleaned = stripThinkingTags(rawOutput);
+      if (!cleaned) {
+        throw new Error('模型返回内容为空（若开启了思考/推理模式，请调大输出 Max Tokens 或切换推理档位）');
+      }
+      return cleaned;
     } catch (err) {
       if (err && err.name === 'AbortError') {
-        throw new Error('请求已取消或超时（请检查本地模型推理时间或调大超时限制）');
+        throw new Error(
+          timedOut
+            ? `请求超过 ${Math.round(timeoutMs / 1000)} 秒超时（请在设置中调大请求超时秒数）`
+            : '请求已取消'
+        );
       }
       throw new Error(
         `连接本地 LLM 失败（${url}）：${err && err.message ? err.message : String(err)}`
       );
     } finally {
       clearTimeout(timer);
-      if (tabId != null && activeControllers.has(tabId)) {
-        activeControllers.get(tabId).delete(controller);
-      }
+      unregisterController(tabId, controller);
     }
   }
 
@@ -162,7 +237,7 @@
     const config = await loadConfig();
     const url = normalizeModelsUrl(customBaseUrl || config.apiBaseUrl);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12000);
+    const timer = setTimeout(() => controller.abort(), 15000);
 
     try {
       const response = await fetch(url, {
@@ -206,8 +281,13 @@
       ]
     };
 
+    if (merged.reasoningEffort && merged.reasoningEffort !== 'default' && payload.reasoning_effort === undefined) {
+      payload.reasoning_effort = merged.reasoningEffort;
+    }
+
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
+    const testTimeoutMs = Math.max(30000, Number(merged.timeoutSec || 360) * 1000);
+    const timer = setTimeout(() => controller.abort(), testTimeoutMs);
     try {
       const response = await fetch(url, {
         method: 'POST',
@@ -224,7 +304,7 @@
       return {
         ok: true,
         latencyMs: Date.now() - started,
-        reply: reply.slice(0, 60),
+        reply: reply.slice(0, 60) || 'OK',
         endpoint: url
       };
     } finally {
@@ -320,6 +400,74 @@
     });
   }
 
+  // Long-lived Port channel prevents browser message port timeouts on slow local LLMs
+  if (ext.runtime && ext.runtime.onConnect) {
+    ext.runtime.onConnect.addListener((port) => {
+      if (!port || port.name !== 'atl-translate') return;
+
+      let disconnected = false;
+      const portControllers = new Set();
+
+      port.onDisconnect.addListener(() => {
+        disconnected = true;
+        for (const ctrl of portControllers) {
+          try {
+            ctrl.abort();
+          } catch (_) {}
+        }
+        portControllers.clear();
+      });
+
+      port.onMessage.addListener((msg) => {
+        if (!msg || msg.type !== 'LT_LLM_TRANSLATE') return;
+
+        const tabId = port.sender && port.sender.tab ? port.sender.tab.id : msg.tabId;
+        const controller = new AbortController();
+        portControllers.add(controller);
+
+        const heartbeat = setInterval(() => {
+          if (disconnected) return;
+          try {
+            port.postMessage({ type: 'LT_PORT_PING', requestId: msg.requestId });
+          } catch (_) {
+            disconnected = true;
+          }
+        }, 10000);
+
+        callOpenAiTranslate({
+          text: msg.text,
+          targetLang: msg.targetLang,
+          sourceLang: msg.sourceLang,
+          tabId,
+          externalController: controller
+        })
+          .then((result) => {
+            if (!disconnected) {
+              try {
+                port.postMessage({ type: 'LT_LLM_RESULT', requestId: msg.requestId, ok: true, text: result });
+              } catch (_) {}
+            }
+          })
+          .catch((err) => {
+            if (!disconnected) {
+              try {
+                port.postMessage({
+                  type: 'LT_LLM_RESULT',
+                  requestId: msg.requestId,
+                  ok: false,
+                  error: err && err.message ? err.message : String(err)
+                });
+              } catch (_) {}
+            }
+          })
+          .finally(() => {
+            clearInterval(heartbeat);
+            portControllers.delete(controller);
+          });
+      });
+    });
+  }
+
   ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const tabId = sender && sender.tab ? sender.tab.id : message.tabId;
 
@@ -330,8 +478,7 @@
         text: message.text,
         targetLang: message.targetLang,
         sourceLang: message.sourceLang,
-        tabId,
-        requestId: message.requestId
+        tabId
       })
         .then((result) => sendResponse({ ok: true, text: result }))
         .catch((err) => sendResponse({ ok: false, error: err.message || String(err) }));
@@ -354,12 +501,19 @@
 
     if (message.type === 'LT_ABORT_TAB') {
       if (message.tabId != null) abortTabRequests(message.tabId);
+      else if (tabId != null) abortTabRequests(tabId);
       sendResponse({ ok: true });
       return false;
     }
 
     if (message.type === 'LT_UPDATE_BADGE') {
       updateBadge(tabId, message.status, message.text);
+      sendResponse({ ok: true });
+      return false;
+    }
+
+    if (message.type === 'LT_PROGRESS_BROADCAST') {
+      // Acknowledge cleanly when popup is closed so runtime.lastError is never emitted
       sendResponse({ ok: true });
       return false;
     }

@@ -6,10 +6,12 @@ import {
   buildChatCompletionsPayload,
   createSegmentBatches,
   detectSampleTextLanguage,
+  extractChatResponseText,
   normalizeChatCompletionsUrl,
   normalizeModelsUrl,
   parseExtraBodyJson,
   parseTranslatedSegments,
+  stripThinkingTags,
 } from './translationProtocol';
 
 test('DEFAULT_EXTENSION_CONFIG matches updated user defaults', () => {
@@ -138,4 +140,21 @@ test('detectSampleTextLanguage returns ISO3166 language codes', () => {
   assert.equal(detectSampleTextLanguage('ローカル大規模言語モデルでウェブページを翻訳します'), 'ja_JP');
   assert.equal(detectSampleTextLanguage('Große Sprachmodelle für lokale Übersetzungen'), 'de_DE');
   assert.equal(detectSampleTextLanguage('本地大语言模型网页翻译扩展程序'), 'zh_CN');
+});
+
+test('stripThinkingTags and extractChatResponseText handle Qwen <think> and Gemma 4 channel tags', () => {
+  assert.equal(
+    stripThinkingTags('<think>internal</think>\n你好世界'),
+    '你好世界'
+  );
+  assert.equal(
+    stripThinkingTags('<|channel>thought\nLet me translate...\n<channel|>译文结果'),
+    '译文结果'
+  );
+  assert.equal(
+    extractChatResponseText({
+      choices: [{ message: { content: null, reasoning_content: '兜底文本' } }],
+    }),
+    '兜底文本'
+  );
 });

@@ -298,14 +298,14 @@
         applyBlockRender(record, mode);
       }
     }
-    if (mode === 'original') {
-      state.status = state.records.size > 0 ? 'idle' : 'idle';
+    if (mode === 'original' || state.records.size === 0) {
+      state.status = 'idle';
       notifyBadge('idle', '');
-    } else if (state.records.size > 0) {
+    } else {
       state.status = 'translated';
       notifyBadge('translated', '译');
     }
-    renderInfobar();
+    notifyProgress();
   }
 
   function createBatches(recordIds, batchCharLimit, maxInputTokens) {
@@ -378,6 +378,69 @@
     return output;
   }
 
+  function translateViaPort({ text, targetLang, sourceLang, requestId }) {
+    if (!ext || !ext.runtime || typeof ext.runtime.connect !== 'function') {
+      return sendRuntimeMessage({
+        type: 'LT_LLM_TRANSLATE',
+        text,
+        targetLang,
+        sourceLang,
+        requestId
+      });
+    }
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let port;
+      try {
+        port = ext.runtime.connect({ name: 'atl-translate' });
+      } catch (err) {
+        reject(err);
+        return;
+      }
+
+      const cleanup = () => {
+        try {
+          port.disconnect();
+        } catch (_) {}
+      };
+
+      port.onMessage.addListener((msg) => {
+        if (!msg) return;
+        if (msg.type === 'LT_PORT_PING') {
+          return;
+        }
+        if (msg.type === 'LT_LLM_RESULT' && msg.requestId === requestId) {
+          settled = true;
+          cleanup();
+          resolve({ ok: Boolean(msg.ok), text: msg.text, error: msg.error });
+        }
+      });
+
+      port.onDisconnect.addListener(() => {
+        if (!settled) {
+          settled = true;
+          const err = ext.runtime && ext.runtime.lastError;
+          reject(new Error((err && err.message) || '与扩展后台的连接提前断开'));
+        }
+      });
+
+      try {
+        port.postMessage({
+          type: 'LT_LLM_TRANSLATE',
+          requestId,
+          text,
+          targetLang,
+          sourceLang
+        });
+      } catch (err) {
+        settled = true;
+        cleanup();
+        reject(err);
+      }
+    });
+  }
+
   function notifyBadge(status, text) {
     sendRuntimeMessage({ type: 'LT_UPDATE_BADGE', status, text }).catch(() => {});
   }
@@ -437,8 +500,7 @@
         if (state.runToken !== token) return;
         const batch = batches[nextBatchIdx++];
         const promptText = formatBatchPrompt(batch);
-        const resp = await sendRuntimeMessage({
-          type: 'LT_LLM_TRANSLATE',
+        const resp = await translateViaPort({
           text: promptText,
           targetLang: state.targetLang,
           sourceLang: state.sourceLang === 'auto' ? state.detectedLang : state.sourceLang,
@@ -690,8 +752,7 @@
     renderBox('正在请求本地大模型翻译...', false);
     try {
       const config = await loadConfig();
-      const resp = await sendRuntimeMessage({
-        type: 'LT_LLM_TRANSLATE',
+      const resp = await translateViaPort({
         text: selectedText,
         targetLang: config.targetLang,
         sourceLang: 'auto',
@@ -715,8 +776,12 @@
     }
 
     if (message.type === 'LT_START_TRANSLATE') {
-      startTranslation(message).then(sendResponse);
-      return true;
+      // Reply immediately so closing the popup never breaks an active translation
+      state.status = 'translating';
+      state.errorMessage = '';
+      sendResponse(getPublicState());
+      startTranslation(message);
+      return false;
     }
 
     if (message.type === 'LT_SET_MODE') {

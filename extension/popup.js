@@ -190,13 +190,17 @@
   document.getElementById('btn-translate').addEventListener('click', async () => {
     if (activeTabId == null) return;
     renderViewState({ status: 'translating', doneBlocks: 0, totalBlocks: 0, detectedLang: currentDetectedLang });
-    const state = await sendTabMessage(activeTabId, {
-      type: 'LT_START_TRANSLATE',
-      sourceLang: selectSource.value,
-      targetLang: selectTarget.value,
-      displayMode: currentPrefMode
-    });
-    renderViewState(state);
+    try {
+      const state = await sendTabMessage(activeTabId, {
+        type: 'LT_START_TRANSLATE',
+        sourceLang: selectSource.value,
+        targetLang: selectTarget.value,
+        displayMode: currentPrefMode
+      });
+      if (state) renderViewState(state);
+    } catch (_) {
+      // Progress updates arrive via LT_PROGRESS_BROADCAST
+    }
   });
 
   document.getElementById('btn-cancel').addEventListener('click', async () => {

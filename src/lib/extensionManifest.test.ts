@@ -13,6 +13,7 @@ test('extension/manifest.json is valid Manifest V2 and references existing asset
 
   assert.equal(manifest.manifest_version, 2);
   assert.equal(manifest.name, 'AutoTranslationLLM');
+  assert.equal(manifest.background?.persistent, true);
   assert.ok(manifest.browser_action?.default_popup);
   assert.ok(manifest.browser_specific_settings?.gecko?.id);
   assert.ok(Array.isArray(manifest.permissions) && manifest.permissions.includes('<all_urls>'));
