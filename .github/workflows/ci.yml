@@ -35,10 +35,19 @@ jobs:
       - name: Run unit & manifest tests
         run: npx tsx --test src/lib/*.test.ts
 
-      - name: Build extension packages (.zip, .xpi, .crx) and web workbench
+      - name: Package .zip separately
+        run: npm run build:zip
+
+      - name: Package .xpi separately
+        run: npm run build:xpi
+
+      - name: Package .crx separately
         env:
           CRX_PRIVATE_KEY_PEM: ${{ secrets.CRX_PRIVATE_KEY_PEM }}
-        run: npm run build
+        run: npm run build:crx
+
+      - name: Build web workbench
+        run: npx vite build
 
       - name: Verify ZIP / XPI / CRX binary headers
         run: |
@@ -54,13 +63,30 @@ jobs:
           print("Verified .zip, .xpi, and .crx packages successfully.")
           '
 
-      - name: Upload packaged extension artifacts
+      - name: Upload .zip artifact
         uses: actions/upload-artifact@v6
         with:
-          name: autotranslationllm-packages
-          path: |
-            public/downloads/autotranslationllm.zip
-            public/downloads/autotranslationllm.xpi
-            public/downloads/autotranslationllm.crx
-            public/downloads/packages.json
+          name: autotranslationllm-zip
+          path: public/downloads/autotranslationllm.zip
+          if-no-files-found: error
+
+      - name: Upload .xpi artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: autotranslationllm-xpi
+          path: public/downloads/autotranslationllm.xpi
+          if-no-files-found: error
+
+      - name: Upload .crx artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: autotranslationllm-crx
+          path: public/downloads/autotranslationllm.crx
+          if-no-files-found: error
+
+      - name: Upload package metadata artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: autotranslationllm-metadata
+          path: public/downloads/packages.json
           if-no-files-found: error

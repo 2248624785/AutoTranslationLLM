@@ -41,10 +41,16 @@ jobs:
           npm run lint
           npx tsx --test src/lib/*.test.ts
 
-      - name: Build .zip, .xpi, and .crx packages
+      - name: Build .zip package
+        run: npm run build:zip
+
+      - name: Build .xpi package
+        run: npm run build:xpi
+
+      - name: Build .crx package
         env:
           CRX_PRIVATE_KEY_PEM: ${{ secrets.CRX_PRIVATE_KEY_PEM }}
-        run: npm run build
+        run: npm run build:crx
 
       - name: Sign Firefox .xpi via Mozilla AMO API (if secrets configured)
         env:
@@ -58,7 +64,7 @@ jobs:
             echo "AMO_JWT_ISSUER / AMO_JWT_SECRET not configured; skipping AMO signing."
           fi
 
-      - name: Publish GitHub Release assets
+      - name: Publish individual assets to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}

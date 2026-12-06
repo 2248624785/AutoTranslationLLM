@@ -51,7 +51,7 @@
   "content_security_policy": "script-src 'self'; object-src 'self'",
   "browser_specific_settings": {
     "gecko": {
-      "id": "autotranslationllm@local.llm",
+      "id": "AutoTranslationLLM@2248624785",
       "strict_min_version": "115.0",
       "data_collection_permissions": {
         "required": ["none"]
