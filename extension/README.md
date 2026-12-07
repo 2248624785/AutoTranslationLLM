@@ -1,6 +1,6 @@
 # AutoTranslationLLM
 
-使用 OpenAI 兼容的 `/v1/chat/completions` 接口驱动本地 LLM（Ollama、LM Studio、llama.cpp、vLLM 等）进行网页翻译。采用 **Manifest V2** 规范，兼容 **Firefox 140** 与 **Chromium 120**，界面交互参考现代 Chromium / Firefox 原生网页翻译。
+使用 OpenAI 兼容的 `/v1/chat/completions` 接口驱动本地 LLM（Ollama、LM Studio、llama.cpp、vLLM 等）进行网页翻译。采用 **Manifest V2** 规范，兼容 **Firefox 140** 与 **Chromium 120**，界面交互参考现代 Chromium <!--/ Firefox -->原生网页翻译。
 
 本软件基于 **The Unlicense** 协议发布至公共领域（详见 `LICENSE`）。
 

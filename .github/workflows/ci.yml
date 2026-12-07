@@ -103,7 +103,8 @@ jobs:
           git tag -f latest "$SHA"
           git push origin refs/tags/latest --force
 
-          NOTES="由 GitHub Actions 自动构建发布（原始单层文件，无外层 .zip 包裹，下载即可直接加载/安装）。"
+          NOTES="由 GitHub Actions 自动构建并发布的资源，这些文件将始终保持为最新版本。  
+          可以通过查看文件右侧的发布时间来确认是否最新"
           if gh release view latest >/dev/null 2>&1; then
             gh release upload latest "${FILES[@]}" --clobber
             gh release edit latest --title "AutoTranslationLLM Latest Build" --notes "$NOTES"

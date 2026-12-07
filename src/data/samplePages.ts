@@ -23,8 +23,8 @@ export const SAMPLE_PAGES: SamplePage[] = [
   {
     id: 'en-docs',
     title: 'Local Inference in Browser Extensions',
-    url: 'https://developer.example.org/docs/local-llm-extensions',
-    hostname: 'developer.example.org',
+    url: 'https://developer.example.local/docs/local-llm-extensions',
+    hostname: 'developer.example.local',
     langCode: 'en_US',
     langName: '英文-美国 (en_US)',
     blocks: [
@@ -92,8 +92,8 @@ export const SAMPLE_PAGES: SamplePage[] = [
   {
     id: 'ja-article',
     title: 'ブラウザ標準UIに馴染む翻訳拡張の設計',
-    url: 'https://news.example.jp/tech/firefox-chromium-translate',
-    hostname: 'news.example.jp',
+    url: 'https://news.example.jp.local/tech/firefox-chromium-translate',
+    hostname: 'news.example.jp.local',
     langCode: 'ja_JP',
     langName: '日文-日本 (ja_JP)',
     blocks: [
@@ -139,8 +139,8 @@ export const SAMPLE_PAGES: SamplePage[] = [
   {
     id: 'de-blog',
     title: 'Lokale Sprachmodelle im Browser-Alltag',
-    url: 'https://engineering.example.de/artikel/lokale-uebersetzung',
-    hostname: 'engineering.example.de',
+    url: 'https://engineering.example.de.local/artikel/lokale-uebersetzung',
+    hostname: 'engineering.example.de.local',
     langCode: 'de_DE',
     langName: '德文-德国 (de_DE)',
     blocks: [
