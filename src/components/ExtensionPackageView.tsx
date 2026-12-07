@@ -299,7 +299,7 @@ AMO_JWT_ISSUER=... AMO_JWT_SECRET=... npm run sign:xpi  # Mozilla AMO 签名`}</
                 <td className="px-6 py-3">无 CORS 限制直连</td>
                 <td className="px-6 py-3">无 CORS 限制直连</td>
                 <td className="px-6 py-3 text-slate-500 dark:text-slate-400">
-                  默认 http://127.0.0.1:80/v1 · 360s 超时 · reasoning_effort · 2048 输入 Token / 单批字符上限
+                  默认 http://127.0.0.1:80/v1 · 360s 超时 · reasoning_effort · 2048 输入 Token / 1024 单批字符上限
                 </td>
               </tr>
               <tr>

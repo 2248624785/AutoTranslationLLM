@@ -1,5 +1,5 @@
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --bg: #f8fafc;
   --card: #ffffff;
   --surface: #f1f5f9;
@@ -14,6 +14,7 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
+    color-scheme: dark;
     --bg: #0f172a;
     --card: #1e293b;
     --surface: #0f172a;
@@ -28,6 +29,7 @@
 }
 
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --bg: #0f172a;
   --card: #1e293b;
   --surface: #0f172a;
@@ -38,6 +40,10 @@
   --primary-hover: #2563eb;
   --ok: #4ade80;
   --err: #f87171;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
 }
 
 * {
@@ -186,6 +192,11 @@ textarea {
   font-size: 13px;
 }
 
+select option {
+  background: var(--card);
+  color: var(--text);
+}
+
 input[type="range"] {
   width: 100%;
   accent-color: var(--primary);
@@ -212,6 +223,11 @@ input[type="range"] {
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+}
+
+.btn-inline:hover {
+  border-color: var(--primary);
+  color: var(--primary);
 }
 
 .btn-primary {
@@ -242,6 +258,10 @@ input[type="range"] {
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+}
+
+.btn-secondary:hover {
+  background: var(--surface);
 }
 
 .file-btn {

@@ -40,8 +40,12 @@
     currentTheme = theme || 'auto';
     if (currentTheme === 'dark' || currentTheme === 'light') {
       document.documentElement.setAttribute('data-theme', currentTheme);
+      document.documentElement.style.colorScheme = currentTheme;
     } else {
       document.documentElement.removeAttribute('data-theme');
+      const prefersDark =
+        window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      document.documentElement.style.colorScheme = prefersDark ? 'dark' : 'light';
     }
   }
 
@@ -187,7 +191,7 @@
     saveConfig({ targetLang: selectTarget.value });
   });
 
-  document.getElementById('btn-translate').addEventListener('click', async () => {
+  async function startPageTranslation(displayModeOverride) {
     if (activeTabId == null) return;
     renderViewState({ status: 'translating', doneBlocks: 0, totalBlocks: 0, detectedLang: currentDetectedLang });
     try {
@@ -195,12 +199,20 @@
         type: 'LT_START_TRANSLATE',
         sourceLang: selectSource.value,
         targetLang: selectTarget.value,
-        displayMode: currentPrefMode
+        displayMode: displayModeOverride
       });
       if (state) renderViewState(state);
     } catch (_) {
       // Progress updates arrive via LT_PROGRESS_BROADCAST
     }
+  }
+
+  document.getElementById('btn-translate').addEventListener('click', () => {
+    startPageTranslation(currentPrefMode);
+  });
+
+  document.getElementById('btn-translate-more').addEventListener('click', () => {
+    startPageTranslation();
   });
 
   document.getElementById('btn-cancel').addEventListener('click', async () => {
@@ -241,6 +253,14 @@
       renderViewState(message.state);
     }
   });
+
+  if (ext && ext.storage && ext.storage.onChanged) {
+    ext.storage.onChanged.addListener((changes) => {
+      if (changes && changes.atlConfig && changes.atlConfig.newValue) {
+        applyTheme(changes.atlConfig.newValue.theme || 'auto');
+      }
+    });
+  }
 
   init();
 })();

@@ -53,6 +53,7 @@ export default function App() {
       const dark = resolveIsDark(config.theme);
       setIsDark(dark);
       document.documentElement.classList.toggle('dark', dark);
+      document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
     };
     apply();
 

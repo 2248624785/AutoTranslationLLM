@@ -55,8 +55,12 @@
   function applyTheme(theme) {
     if (theme === 'dark' || theme === 'light') {
       document.documentElement.setAttribute('data-theme', theme);
+      document.documentElement.style.colorScheme = theme;
     } else {
       document.documentElement.removeAttribute('data-theme');
+      const prefersDark =
+        window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      document.documentElement.style.colorScheme = prefersDark ? 'dark' : 'light';
     }
   }
 
@@ -268,6 +272,12 @@
     }
   });
 
+  document.getElementById('btn-reset-defaults').addEventListener('click', async () => {
+    const saved = await saveConfig({ ...DEFAULT_CONFIG });
+    applyConfigToForm(saved);
+    showToast('已恢复默认配置');
+  });
+
   document.getElementById('btn-save').addEventListener('click', async () => {
     try {
       const next = collectFormConfig();
@@ -301,6 +311,16 @@
       showToast(`导入失败：${err.message || String(err)}`);
     }
   });
+
+  if (globalThis.LocalTranslateShared.ext && globalThis.LocalTranslateShared.ext.storage && globalThis.LocalTranslateShared.ext.storage.onChanged) {
+    globalThis.LocalTranslateShared.ext.storage.onChanged.addListener((changes) => {
+      if (changes && changes.atlConfig && changes.atlConfig.newValue) {
+        const nextTheme = changes.atlConfig.newValue.theme || 'auto';
+        fields.theme.value = nextTheme;
+        applyTheme(nextTheme);
+      }
+    });
+  }
 
   populateSelectOptions();
   loadConfig().then(applyConfigToForm);

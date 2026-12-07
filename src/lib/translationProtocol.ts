@@ -114,7 +114,7 @@ export const DEFAULT_EXTENSION_CONFIG: ExtensionConfig = {
   reasoningEffort: 'default',
   timeoutSec: 360,
   concurrency: 2,
-  batchCharLimit: 2048,
+  batchCharLimit: 1024,
   stream: false,
   systemPrompt: DEFAULT_SYSTEM_PROMPT,
   extraBodyJson: '',
@@ -204,7 +204,7 @@ export interface SegmentBatch {
 
 export function createSegmentBatches(
   segments: TextSegment[],
-  batchCharLimit = 2048,
+  batchCharLimit = 1024,
   maxInputTokens = 2048
 ): SegmentBatch[] {
   const charLimit = Math.max(200, batchCharLimit);

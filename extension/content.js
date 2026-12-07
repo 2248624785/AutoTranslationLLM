@@ -621,8 +621,11 @@
     let current;
     while ((current = walker.nextNode())) {
       if (current.dataset.ltId && state.records.has(Number(current.dataset.ltId))) {
-        candidates.push(Number(current.dataset.ltId));
-        continue;
+        const existingRec = state.records.get(Number(current.dataset.ltId));
+        if (existingRec && existingRec.element === current) {
+          candidates.push(existingRec.id);
+          continue;
+        }
       }
       if (current.parentElement && current.parentElement.closest('[data-lt-id]')) {
         continue;
@@ -833,7 +836,7 @@
   }
 
   function createBatches(recordIds, batchCharLimit, maxInputTokens) {
-    const limit = Math.max(200, batchCharLimit || 2048);
+    const limit = Math.max(200, batchCharLimit || 1024);
     const tokenLimit = Math.max(256, (maxInputTokens || 2048) - 350);
     const batches = [];
     let current = [];
@@ -997,12 +1000,28 @@
 
     state.sourceLang = sourceLang || config.sourceLang || 'auto';
     state.targetLang = targetLang || config.targetLang || 'zh_CN';
-    state.viewMode = displayMode || config.displayMode || 'replace';
+    const fallbackMode = state.viewMode !== 'original' ? state.viewMode : (config.displayMode || 'replace');
+    state.viewMode = displayMode && displayMode !== 'original' ? displayMode : fallbackMode;
     state.detectedLang = detectPageLanguage();
     state.errorMessage = '';
 
+    for (const rec of state.records.values()) {
+      if (rec.translatedText && rec.translatedTargetLang && rec.translatedTargetLang !== state.targetLang) {
+        rec.translatedText = null;
+        rec.translatedTargetLang = null;
+      }
+    }
+
     const ids = collectTranslatableBlocks(config.excludeSelectors);
     const pendingIds = ids.filter((id) => !state.records.get(id).translatedText);
+
+    // Ensure all already-translated blocks stay rendered in the active translated view mode
+    // (never lost when toggling from original or translating newly revealed menus).
+    for (const rec of state.records.values()) {
+      if (rec.translatedText) {
+        applyBlockRender(rec, state.viewMode);
+      }
+    }
 
     if (pendingIds.length === 0) {
       applyModeToAll(state.viewMode);
@@ -1039,6 +1058,7 @@
         const parsedMap = parseBatchReply(resp.text, batch);
         for (const rec of batch) {
           rec.translatedText = parsedMap.get(rec.id) || rec.sourceText;
+          rec.translatedTargetLang = state.targetLang;
           applyBlockRender(rec, state.viewMode);
           state.doneBlocks++;
         }
@@ -1110,12 +1130,13 @@
 
     infobarShadow.innerHTML = `
       <style>
-        :host { all: initial; }
+        :host { all: initial; color-scheme: ${isDark ? 'dark' : 'light'}; }
         .bar {
           position: fixed;
           top: 14px;
           right: 16px;
           z-index: 2147483647;
+          color-scheme: ${isDark ? 'dark' : 'light'};
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
           font-size: 13px;
           color: ${isDark ? '#f8fafc' : '#0f172a'};
@@ -1127,8 +1148,8 @@
           padding: 8px 12px;
           display: flex;
           align-items: center;
-          gap: 10px;
-          max-width: 440px;
+          gap: 8px;
+          max-width: 480px;
         }
         .status {
           font-weight: 600;
@@ -1160,6 +1181,13 @@
           color: ${isDark ? '#ffffff' : '#1d4ed8'};
           box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
         }
+        button.more {
+          background: ${isDark ? '#334155' : '#f1f5f9'};
+          color: ${isDark ? '#e2e8f0' : '#334155'};
+        }
+        button.more:hover {
+          background: ${isDark ? '#475569' : '#e2e8f0'};
+        }
         button.cancel {
           background: ${isDark ? '#7f1d1d' : '#fee2e2'};
           color: ${isDark ? '#fecaca' : '#b91c1c'};
@@ -1182,7 +1210,8 @@
                    <button class="${state.viewMode === 'replace' ? 'active' : ''}" data-mode="replace">译文</button>
                    <button class="${state.viewMode === 'bilingual' ? 'active' : ''}" data-mode="bilingual">双语</button>
                    <button class="${state.viewMode === 'original' ? 'active' : ''}" data-mode="original">原文</button>
-                 </div>`
+                 </div>
+                 <button class="more" data-action="more" title="翻译新展开或未翻译的页面内容">补翻</button>`
         }
         <button class="close" data-action="close" title="关闭悬浮栏">×</button>
       </div>
@@ -1193,6 +1222,9 @@
         applyModeToAll(btn.getAttribute('data-mode'));
       });
     });
+
+    const moreBtn = infobarShadow.querySelector('[data-action="more"]');
+    if (moreBtn) moreBtn.addEventListener('click', () => startTranslation());
 
     const cancelBtn = infobarShadow.querySelector('[data-action="cancel"]');
     if (cancelBtn) cancelBtn.addEventListener('click', cancelTranslation);
@@ -1231,12 +1263,13 @@
     const renderBox = (bodyText, isError) => {
       shadow.innerHTML = `
         <style>
-          :host { all: initial; }
+          :host { all: initial; color-scheme: ${isDark ? 'dark' : 'light'}; }
           .card {
             position: fixed;
             bottom: 20px;
             right: 20px;
             z-index: 2147483647;
+            color-scheme: ${isDark ? 'dark' : 'light'};
             width: 340px;
             max-width: calc(100vw - 32px);
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
@@ -1329,12 +1362,27 @@
     if (message.type === 'LT_TOGGLE_PAGE') {
       if (state.status === 'translating') {
         cancelTranslation();
+        sendResponse(getPublicState());
       } else if (state.status === 'translated' && state.viewMode !== 'original') {
-        applyModeToAll('original');
+        sendResponse(getPublicState());
+        loadConfig()
+          .then((config) => {
+            const ids = collectTranslatableBlocks(config.excludeSelectors);
+            const hasPending = ids.some((id) => {
+              const rec = state.records.get(id);
+              return rec && !rec.translatedText;
+            });
+            if (hasPending) {
+              startTranslation();
+            } else {
+              applyModeToAll('original');
+            }
+          })
+          .catch(() => applyModeToAll('original'));
       } else {
+        sendResponse(getPublicState());
         startTranslation();
       }
-      sendResponse(getPublicState());
       return false;
     }
 

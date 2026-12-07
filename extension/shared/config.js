@@ -16,7 +16,7 @@
     reasoningEffort: 'default',
     timeoutSec: 360,
     concurrency: 2,
-    batchCharLimit: 2048,
+    batchCharLimit: 1024,
     stream: false,
     systemPrompt: DEFAULT_SYSTEM_PROMPT,
     extraBodyJson: '',
