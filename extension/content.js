@@ -195,8 +195,6 @@
 
   let infobarHost = null;
   let infobarShadow = null;
-  let infobarCollapsed = false;
-  let infobarPosition = null; // { left, top } once dragged
   let selectionHost = null;
 
   function detectPageLanguage() {
@@ -1012,46 +1010,34 @@
         window.matchMedia &&
         window.matchMedia('(prefers-color-scheme: dark)').matches);
 
-    const posStyle = infobarPosition
-      ? `left: ${infobarPosition.left}px; top: ${infobarPosition.top}px; right: auto; bottom: auto;`
-      : 'bottom: 16px; right: 16px;';
-
     infobarShadow.innerHTML = `
       <style>
         :host { all: initial; }
         .bar {
           position: fixed;
-          ${posStyle}
+          top: 14px;
+          right: 16px;
           z-index: 2147483647;
-          box-sizing: border-box;
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
           font-size: 13px;
-          line-height: 1.3;
           color: ${isDark ? '#f8fafc' : '#0f172a'};
-          background: ${isDark ? '#1e293b' : '#ffffff'};
+          background: ${isDark ? 'rgba(30, 41, 59, 0.96)' : 'rgba(255, 255, 255, 0.96)'};
+          backdrop-filter: blur(10px);
           border: 1px solid ${isDark ? '#475569' : '#cbd5e1'};
           border-radius: 10px;
           box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22);
-          padding: ${infobarCollapsed ? '5px 8px' : '7px 10px'};
-          display: inline-flex;
+          padding: 8px 12px;
+          display: flex;
           align-items: center;
-          gap: 8px;
-          max-width: calc(100vw - 24px);
-          user-select: none;
+          gap: 10px;
+          max-width: 440px;
         }
-        .drag-handle {
-          cursor: grab;
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-        }
-        .drag-handle:active { cursor: grabbing; }
         .status {
           font-weight: 600;
           white-space: nowrap;
           font-variant-numeric: tabular-nums;
         }
-        .err { color: ${isDark ? '#fca5a5' : '#dc2626'}; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .err { color: ${isDark ? '#fca5a5' : '#dc2626'}; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .seg {
           display: inline-flex;
           background: ${isDark ? '#0f172a' : '#f1f5f9'};
@@ -1065,7 +1051,6 @@
           font: inherit;
           font-size: 12px;
           font-weight: 500;
-          line-height: 1.2;
           padding: 4px 8px;
           border-radius: 5px;
           cursor: pointer;
@@ -1075,43 +1060,33 @@
         button.active {
           background: ${isDark ? '#2563eb' : '#ffffff'};
           color: ${isDark ? '#ffffff' : '#1d4ed8'};
-          box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+          box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
         }
         button.cancel {
           background: ${isDark ? '#7f1d1d' : '#fee2e2'};
           color: ${isDark ? '#fecaca' : '#b91c1c'};
         }
-        button.icon-btn {
+        button.close {
           padding: 2px 6px;
           color: ${isDark ? '#94a3b8' : '#64748b'};
-        }
-        button.icon-btn:hover {
-          color: ${isDark ? '#f8fafc' : '#0f172a'};
         }
       </style>
       <div class="bar" role="region" aria-label="网页翻译控制栏">
         ${
-          infobarCollapsed
-            ? `<button class="status active" data-action="expand" title="展开翻译控制栏">译</button>`
-            : state.status === 'translating'
-              ? `<span class="drag-handle status" data-drag="1" title="按住拖动位置">翻译中 ${state.doneBlocks}/${state.totalBlocks} (${pct}%)</span>
-                 <button class="cancel" data-action="cancel">停止</button>`
-              : state.status === 'error'
-                ? `<span class="drag-handle err" data-drag="1" title="${escapeHtml(state.errorMessage)}">翻译出错: ${escapeHtml(state.errorMessage)}</span>
-                   <button data-action="retry">重试</button>`
-                : `<span class="drag-handle status" data-drag="1" title="按住拖动位置">已翻译</span>
-                   <div class="seg">
-                     <button class="${state.viewMode === 'replace' ? 'active' : ''}" data-mode="replace">译文</button>
-                     <button class="${state.viewMode === 'bilingual' ? 'active' : ''}" data-mode="bilingual">双语</button>
-                     <button class="${state.viewMode === 'original' ? 'active' : ''}" data-mode="original">原文</button>
-                   </div>`
+          state.status === 'translating'
+            ? `<span class="status">翻译中 ${state.doneBlocks}/${state.totalBlocks} (${pct}%)</span>
+               <button class="cancel" data-action="cancel">停止</button>`
+            : state.status === 'error'
+              ? `<span class="err" title="${escapeHtml(state.errorMessage)}">翻译出错: ${escapeHtml(state.errorMessage)}</span>
+                 <button data-action="retry">重试</button>`
+              : `<span class="status">已翻译</span>
+                 <div class="seg">
+                   <button class="${state.viewMode === 'replace' ? 'active' : ''}" data-mode="replace">译文</button>
+                   <button class="${state.viewMode === 'bilingual' ? 'active' : ''}" data-mode="bilingual">双语</button>
+                   <button class="${state.viewMode === 'original' ? 'active' : ''}" data-mode="original">原文</button>
+                 </div>`
         }
-        ${
-          infobarCollapsed
-            ? ''
-            : `<button class="icon-btn" data-action="collapse" title="收起悬浮栏">–</button>`
-        }
-        <button class="icon-btn" data-action="close" title="关闭悬浮栏">×</button>
+        <button class="close" data-action="close" title="关闭悬浮栏">×</button>
       </div>
     `;
 
@@ -1121,54 +1096,11 @@
       });
     });
 
-    const barEl = infobarShadow.querySelector('.bar');
-    const dragEl = infobarShadow.querySelector('[data-drag]');
-    if (barEl && dragEl) {
-      dragEl.addEventListener('mousedown', (ev) => {
-        if (ev.button !== 0) return;
-        const rect = barEl.getBoundingClientRect();
-        const offsetX = ev.clientX - rect.left;
-        const offsetY = ev.clientY - rect.top;
-        const onMove = (moveEv) => {
-          const maxLeft = Math.max(4, window.innerWidth - rect.width - 4);
-          const maxTop = Math.max(4, window.innerHeight - rect.height - 4);
-          const left = Math.min(maxLeft, Math.max(4, moveEv.clientX - offsetX));
-          const top = Math.min(maxTop, Math.max(4, moveEv.clientY - offsetY));
-          infobarPosition = { left: Math.round(left), top: Math.round(top) };
-          barEl.style.left = `${infobarPosition.left}px`;
-          barEl.style.top = `${infobarPosition.top}px`;
-          barEl.style.right = 'auto';
-        };
-        const onUp = () => {
-          window.removeEventListener('mousemove', onMove);
-          window.removeEventListener('mouseup', onUp);
-        };
-        window.addEventListener('mousemove', onMove);
-        window.addEventListener('mouseup', onUp);
-      });
-    }
-
     const cancelBtn = infobarShadow.querySelector('[data-action="cancel"]');
     if (cancelBtn) cancelBtn.addEventListener('click', cancelTranslation);
 
     const retryBtn = infobarShadow.querySelector('[data-action="retry"]');
     if (retryBtn) retryBtn.addEventListener('click', () => startTranslation());
-
-    const collapseBtn = infobarShadow.querySelector('[data-action="collapse"]');
-    if (collapseBtn) {
-      collapseBtn.addEventListener('click', () => {
-        infobarCollapsed = true;
-        renderInfobar();
-      });
-    }
-
-    const expandBtn = infobarShadow.querySelector('[data-action="expand"]');
-    if (expandBtn) {
-      expandBtn.addEventListener('click', () => {
-        infobarCollapsed = false;
-        renderInfobar();
-      });
-    }
 
     const closeBtn = infobarShadow.querySelector('[data-action="close"]');
     if (closeBtn) closeBtn.addEventListener('click', removeInfobar);
