@@ -349,8 +349,8 @@ input[type="range"] {
 
 .page-footer {
   margin-top: 22px;
-  display: flex;
-  justify-content: center;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: 6px;
   font-size: 12px;
@@ -360,8 +360,20 @@ input[type="range"] {
 .page-footer a,
 .page-footer a:link,
 .page-footer a:visited {
+  justify-self: end;
   color: var(--primary);
   text-decoration: none;
+  white-space: nowrap;
+}
+
+.page-footer > span:first-of-type {
+  text-align: center;
+  line-height: 1;
+}
+
+.page-footer > span:last-of-type {
+  justify-self: start;
+  white-space: nowrap;
 }
 
 .page-footer a:hover {
@@ -390,5 +402,13 @@ input[type="range"] {
   .form-grid,
   .form-grid.three {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 560px) {
+  .page-footer {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
   }
 }
