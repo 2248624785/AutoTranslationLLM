@@ -17,8 +17,8 @@ import {
 test('DEFAULT_EXTENSION_CONFIG matches updated user defaults', () => {
   assert.equal(DEFAULT_EXTENSION_CONFIG.apiBaseUrl, 'http://127.0.0.1:80/v1');
   assert.equal(DEFAULT_EXTENSION_CONFIG.displayMode, 'replace');
-  assert.equal(DEFAULT_EXTENSION_CONFIG.maxInputTokens, 8192);
-  assert.equal(DEFAULT_EXTENSION_CONFIG.batchCharLimit, 3072);
+  assert.equal(DEFAULT_EXTENSION_CONFIG.maxInputTokens, 2048);
+  assert.equal(DEFAULT_EXTENSION_CONFIG.batchCharLimit, 2048);
   assert.equal(DEFAULT_EXTENSION_CONFIG.temperature, 1);
   assert.equal(DEFAULT_EXTENSION_CONFIG.topP, 0.95);
   assert.equal(DEFAULT_EXTENSION_CONFIG.timeoutSec, 360);
@@ -72,7 +72,7 @@ test('createSegmentBatches & parseTranslatedSegments respect char and input toke
     { id: 12, text: 'Third paragraph with [[0]]link[[/0]].' },
   ];
 
-  const batches = createSegmentBatches(segments, 3072, 8192);
+  const batches = createSegmentBatches(segments, 2048, 2048);
   assert.equal(batches.length, 1);
 
   const tightTokenBatches = createSegmentBatches(

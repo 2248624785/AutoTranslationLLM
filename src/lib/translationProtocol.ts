@@ -109,12 +109,12 @@ export const DEFAULT_EXTENSION_CONFIG: ExtensionConfig = {
   model: 'qwen2.5:7b',
   temperature: 1,
   topP: 0.95,
-  maxInputTokens: 8192,
+  maxInputTokens: 2048,
   maxTokens: 8192,
   reasoningEffort: 'default',
   timeoutSec: 360,
   concurrency: 2,
-  batchCharLimit: 3072,
+  batchCharLimit: 2048,
   stream: false,
   systemPrompt: DEFAULT_SYSTEM_PROMPT,
   extraBodyJson: '',
@@ -204,8 +204,8 @@ export interface SegmentBatch {
 
 export function createSegmentBatches(
   segments: TextSegment[],
-  batchCharLimit = 3072,
-  maxInputTokens = 8192
+  batchCharLimit = 2048,
+  maxInputTokens = 2048
 ): SegmentBatch[] {
   const charLimit = Math.max(200, batchCharLimit);
   // Reserve ~350 tokens for system prompt + message envelope

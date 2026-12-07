@@ -1,4 +1,4 @@
-name: CI — Build, Lint & Package AutoTranslationLLM
+name: CI — Build, Lint & Release AutoTranslationLLM
 
 on:
   push:
@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main, master]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   verify-and-build:
@@ -46,10 +49,23 @@ jobs:
           CRX_PRIVATE_KEY_PEM: ${{ secrets.CRX_PRIVATE_KEY_PEM }}
         run: npm run build:crx
 
+      - name: Sign Firefox .xpi via Mozilla AMO API (if secrets configured)
+        if: github.event_name != 'pull_request'
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+          AMO_CHANNEL: unlisted
+        run: |
+          if [ -n "$AMO_JWT_ISSUER" ] && [ -n "$AMO_JWT_SECRET" ]; then
+            npm run sign:xpi
+          else
+            echo "AMO_JWT_ISSUER / AMO_JWT_SECRET not configured; skipping AMO signing."
+          fi
+
       - name: Build web workbench
         run: npx vite build
 
-      - name: Verify ZIP / XPI / CRX binary headers
+      - name: Verify single-layer ZIP / XPI / CRX binary headers
         run: |
           python3 -c '
           import zipfile, pathlib
@@ -57,36 +73,62 @@ jobs:
               p = pathlib.Path(f"public/downloads/autotranslationllm.{ext}")
               with zipfile.ZipFile(p) as zf:
                   assert zf.testzip() is None, f"Corrupt {p}"
-                  assert "manifest.json" in zf.namelist()
+                  names = zf.namelist()
+                  assert "manifest.json" in names, f"manifest.json must be at archive root in {p}"
+                  assert not any(n.endswith(".xpi") or n.endswith(".zip") for n in names), f"Double-nested archive detected in {p}"
           crx = pathlib.Path("public/downloads/autotranslationllm.crx").read_bytes()
           assert crx[:8] == b"Cr24\x03\x00\x00\x00", "Invalid CRX3 header"
-          print("Verified .zip, .xpi, and .crx packages successfully.")
+          print("Verified single-layer .zip, .xpi, and .crx packages successfully.")
           '
 
-      - name: Upload .zip artifact
-        uses: actions/upload-artifact@v6
-        with:
-          name: autotranslationllm-zip
-          path: public/downloads/autotranslationllm.zip
-          if-no-files-found: error
+      - name: Publish 4 individual assets to GitHub Releases
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          FILES=(
+            public/downloads/autotranslationllm.zip
+            public/downloads/autotranslationllm.xpi
+            public/downloads/autotranslationllm.crx
+            public/downloads/packages.json
+          )
+          if [ -f public/downloads/autotranslationllm-signed.xpi ]; then
+            FILES+=(public/downloads/autotranslationllm-signed.xpi)
+          fi
 
-      - name: Upload .xpi artifact
-        uses: actions/upload-artifact@v6
-        with:
-          name: autotranslationllm-xpi
-          path: public/downloads/autotranslationllm.xpi
-          if-no-files-found: error
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f latest "$SHA"
+          git push origin refs/tags/latest --force
 
-      - name: Upload .crx artifact
-        uses: actions/upload-artifact@v6
-        with:
-          name: autotranslationllm-crx
-          path: public/downloads/autotranslationllm.crx
-          if-no-files-found: error
+          NOTES="由 GitHub Actions 自动构建发布（原始单层文件，无外层 .zip 包裹，下载即可直接加载/安装）。"
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest "${FILES[@]}" --clobber
+            gh release edit latest --title "AutoTranslationLLM Latest Build" --notes "$NOTES"
+          else
+            gh release create latest "${FILES[@]}" --title "AutoTranslationLLM Latest Build" --notes "$NOTES"
+          fi
 
-      - name: Upload package metadata artifact
+          {
+            echo "### GitHub Releases 已发布以下独立文件（无外层 .zip 包裹）"
+            echo ""
+            echo "- Release 页面: https://github.com/${REPO}/releases/tag/latest"
+            echo "- \`autotranslationllm.zip\`"
+            echo "- \`autotranslationllm.xpi\`"
+            echo "- \`autotranslationllm.crx\`"
+            echo "- \`packages.json\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload PR preview artifacts (pull_request only)
+        if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@v6
         with:
-          name: autotranslationllm-metadata
-          path: public/downloads/packages.json
+          name: autotranslationllm-pr-packages
+          path: |
+            public/downloads/autotranslationllm.zip
+            public/downloads/autotranslationllm.xpi
+            public/downloads/autotranslationllm.crx
+            public/downloads/packages.json
           if-no-files-found: error

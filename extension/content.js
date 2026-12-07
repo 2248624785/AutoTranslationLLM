@@ -1,4 +1,4 @@
-/* Content script for LocalTranslate MV2 — DOM extraction, inline tag preservation, bilingual & replace rendering */
+/* Content script for AutoTranslationLLM MV2 — safe DOM extraction, layout preservation, inline tag preservation & rendering */
 (function () {
   'use strict';
 
@@ -7,7 +7,7 @@
 
   const { loadConfig, estimateTokenCount, sendRuntimeMessage, ext } = globalThis.LocalTranslateShared;
 
-  const BLOCK_TAGS = new Set([
+  const ACCEPT_BLOCK_TAGS = new Set([
     'P',
     'H1',
     'H2',
@@ -23,11 +23,161 @@
     'DT',
     'DD',
     'SUMMARY',
-    'CAPTION'
+    'CAPTION',
+    'LEGEND'
   ]);
 
-  const ATOMIC_INLINE_TAGS = new Set(['CODE', 'KBD', 'SAMP', 'VAR', 'IMG', 'SVG', 'BR', 'HR']);
-  const WRAPPER_INLINE_TAGS = new Set(['A', 'STRONG', 'B', 'EM', 'I', 'U', 'MARK', 'SPAN', 'SMALL', 'SUP', 'SUB']);
+  const ACCEPT_INLINE_OR_LEAF_TAGS = new Set(['DIV', 'SPAN', 'A', 'BUTTON', 'LABEL']);
+
+  const LAYOUT_CONTAINER_TAGS = new Set([
+    'P',
+    'H1',
+    'H2',
+    'H3',
+    'H4',
+    'H5',
+    'H6',
+    'LI',
+    'BLOCKQUOTE',
+    'TD',
+    'TH',
+    'FIGCAPTION',
+    'DT',
+    'DD',
+    'SUMMARY',
+    'CAPTION',
+    'DIV',
+    'SECTION',
+    'ARTICLE',
+    'NAV',
+    'ASIDE',
+    'MAIN',
+    'HEADER',
+    'FOOTER',
+    'UL',
+    'OL',
+    'DL',
+    'TABLE',
+    'THEAD',
+    'TBODY',
+    'TFOOT',
+    'TR',
+    'FORM',
+    'FIELDSET',
+    'LEGEND',
+    'DETAILS',
+    'DIALOG',
+    'FIGURE',
+    'PRE',
+    'ADDRESS',
+    'CENTER',
+    'MENU',
+    'HGROUP',
+    'SEARCH',
+    'INPUT',
+    'SELECT',
+    'TEXTAREA',
+    'BUTTON',
+    'IFRAME',
+    'CANVAS',
+    'VIDEO',
+    'AUDIO',
+    'OBJECT',
+    'EMBED',
+    'HR',
+    'LABEL'
+  ]);
+
+  const NON_TRANSLATABLE_TAGS = new Set([
+    'SCRIPT',
+    'STYLE',
+    'NOSCRIPT',
+    'TEMPLATE',
+    'SVG',
+    'CANVAS',
+    'VIDEO',
+    'AUDIO',
+    'IFRAME',
+    'OBJECT',
+    'EMBED',
+    'CODE',
+    'PRE',
+    'KBD',
+    'SAMP',
+    'VAR',
+    'TEXTAREA',
+    'INPUT',
+    'SELECT',
+    'OPTION',
+    'OPTGROUP',
+    'PROGRESS',
+    'METER',
+    'MAP',
+    'AREA',
+    'MATH',
+    'IMG',
+    'PICTURE',
+    'SOURCE',
+    'TRACK',
+    'BR',
+    'HR',
+    'WBR'
+  ]);
+
+  const BLOCK_DISPLAY_VALUES = new Set([
+    'block',
+    'flex',
+    'inline-flex',
+    'grid',
+    'inline-grid',
+    'list-item',
+    'table',
+    'table-row',
+    'table-cell',
+    'table-caption',
+    'table-header-group',
+    'table-row-group',
+    'table-footer-group',
+    'flow-root'
+  ]);
+
+  const ATOMIC_INLINE_TAGS = new Set([
+    'CODE',
+    'KBD',
+    'SAMP',
+    'VAR',
+    'IMG',
+    'SVG',
+    'BR',
+    'HR',
+    'INPUT',
+    'SELECT',
+    'TEXTAREA',
+    'BUTTON',
+    'PICTURE',
+    'MATH'
+  ]);
+
+  const WRAPPER_INLINE_TAGS = new Set([
+    'A',
+    'STRONG',
+    'B',
+    'EM',
+    'I',
+    'U',
+    'MARK',
+    'SPAN',
+    'SMALL',
+    'SUP',
+    'SUB',
+    'CITE',
+    'Q',
+    'ABBR',
+    'TIME',
+    'S',
+    'DEL',
+    'INS'
+  ]);
 
   const state = {
     status: 'idle', // 'idle' | 'translating' | 'translated' | 'error'
@@ -39,12 +189,14 @@
     totalBlocks: 0,
     errorMessage: '',
     runToken: 0,
-    records: new Map(), // id -> { element, originalNodes, translatedText, placeholders }
+    records: new Map(), // id -> record
     nextId: 1
   };
 
   let infobarHost = null;
   let infobarShadow = null;
+  let infobarCollapsed = false;
+  let infobarPosition = null; // { left, top } once dragged
   let selectionHost = null;
 
   function detectPageLanguage() {
@@ -73,27 +225,63 @@
 
   function isElementVisible(el) {
     if (!el || !el.isConnected) return false;
+    if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') return false;
     const style = window.getComputedStyle(el);
     if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
       return false;
     }
+    if (style.clip === 'rect(0px, 0px, 0px, 0px)' || style.clipPath === 'inset(50%)') {
+      return false;
+    }
     const rect = el.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0;
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    if (rect.width <= 2 && rect.height <= 2 && style.overflow === 'hidden') return false;
+    return true;
   }
 
-  function hasBlockChild(el) {
-    for (const child of el.children) {
-      if (BLOCK_TAGS.has(child.tagName) || ['DIV', 'SECTION', 'ARTICLE', 'UL', 'OL', 'TABLE', 'HEADER', 'FOOTER'].includes(child.tagName)) {
+  function isChildNodeHidden(node) {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) return false;
+    if (node.hasAttribute('hidden') || node.getAttribute('aria-hidden') === 'true') return true;
+    try {
+      const style = window.getComputedStyle(node);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
         return true;
       }
-      if (hasBlockChild(child)) return true;
+      if (style.clip === 'rect(0px, 0px, 0px, 0px)' || style.clipPath === 'inset(50%)') {
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function hasBlockOrLayoutChild(el) {
+    for (const child of el.children) {
+      if (LAYOUT_CONTAINER_TAGS.has(child.tagName)) {
+        return true;
+      }
+      try {
+        const disp = window.getComputedStyle(child).display;
+        if (BLOCK_DISPLAY_VALUES.has(disp)) {
+          return true;
+        }
+      } catch (_) {}
+      if (hasBlockOrLayoutChild(child)) return true;
     }
     return false;
   }
 
+  function hasInteractiveFormDescendant(el) {
+    return Boolean(el.querySelector && el.querySelector('input, select, textarea, form, iframe, canvas, video, audio'));
+  }
+
   function shouldExclude(el, excludeSelector) {
     if (!el || el.nodeType !== Node.ELEMENT_NODE) return true;
-    if (el.closest('#local-translate-infobar-host, #local-translate-selection-host, .lt-bilingual-block')) {
+    if (NON_TRANSLATABLE_TAGS.has(el.tagName)) return true;
+    if (
+      el.closest(
+        '#local-translate-infobar-host, #local-translate-selection-host, .lt-bilingual-block, [contenteditable="true"], [contenteditable=""], [aria-hidden="true"], [hidden], [inert], svg, math, script, style, noscript, template, code, pre, kbd, samp, var, textarea, select'
+      )
+    ) {
       return true;
     }
     if (excludeSelector) {
@@ -106,7 +294,47 @@
     return false;
   }
 
+  function hasVisualContent(node) {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) return false;
+    if (node.querySelector && node.querySelector('svg, img, input, select, textarea, button, picture')) {
+      return true;
+    }
+    return Boolean(
+      node.hasAttribute('class') ||
+        node.hasAttribute('style') ||
+        node.hasAttribute('role') ||
+        node.hasAttribute('aria-hidden')
+    );
+  }
+
+  function unwrapSingleInlineTarget(el) {
+    let target = el;
+    while (target) {
+      const meaningfulChildren = Array.from(target.childNodes).filter((node) => {
+        if (node.nodeType === Node.TEXT_NODE) {
+          return Boolean((node.nodeValue || '').trim());
+        }
+        return node.nodeType === Node.ELEMENT_NODE && !node.classList.contains('lt-bilingual-block');
+      });
+
+      if (meaningfulChildren.length !== 1) break;
+      const only = meaningfulChildren[0];
+      if (
+        only.nodeType === Node.ELEMENT_NODE &&
+        WRAPPER_INLINE_TAGS.has(only.tagName) &&
+        !isChildNodeHidden(only) &&
+        !NON_TRANSLATABLE_TAGS.has(only.tagName)
+      ) {
+        target = only;
+        continue;
+      }
+      break;
+    }
+    return target;
+  }
+
   function serializeBlockWithPlaceholders(el) {
+    const renderTarget = unwrapSingleInlineTarget(el);
     const placeholders = new Map();
     let atomCounter = 0;
     let wrapCounter = 0;
@@ -121,15 +349,27 @@
       if (node.classList && node.classList.contains('lt-bilingual-block')) {
         return '';
       }
-      const tag = node.tagName;
-      if (ATOMIC_INLINE_TAGS.has(tag)) {
+      if (isChildNodeHidden(node)) {
         const token = `[[ATOM_${atomCounter++}]]`;
-        placeholders.set(token, { type: 'atom', node: node.cloneNode(true) });
+        placeholders.set(token, { type: 'atom', node: node.cloneNode(true), hiddenOrVisual: true });
+        return token;
+      }
+      const tag = node.tagName;
+      if (ATOMIC_INLINE_TAGS.has(tag) || NON_TRANSLATABLE_TAGS.has(tag)) {
+        const token = `[[ATOM_${atomCounter++}]]`;
+        placeholders.set(token, { type: 'atom', node: node.cloneNode(true), hiddenOrVisual: true });
         return token;
       }
       if (WRAPPER_INLINE_TAGS.has(tag)) {
         const inner = Array.from(node.childNodes).map(walk).join('');
-        if (!inner.trim()) return inner;
+        if (!inner.trim()) {
+          if (hasVisualContent(node)) {
+            const token = `[[ATOM_${atomCounter++}]]`;
+            placeholders.set(token, { type: 'atom', node: node.cloneNode(true), hiddenOrVisual: true });
+            return token;
+          }
+          return inner;
+        }
         const idx = wrapCounter++;
         const openToken = `[[${idx}]]`;
         const closeToken = `[[/${idx}]]`;
@@ -139,54 +379,122 @@
       return Array.from(node.childNodes).map(walk).join('');
     }
 
-    const rawText = Array.from(el.childNodes).map(walk).join('');
-    const normalized = rawText.replace(/\s+/g, ' ').trim();
-    return { text: normalized, placeholders };
+    const childList = Array.from(renderTarget.childNodes).filter(
+      (n) => !(n.nodeType === Node.ELEMENT_NODE && n.classList && n.classList.contains('lt-bilingual-block'))
+    );
+
+    const rawText = childList.map(walk).join('');
+    let normalized = rawText.replace(/\s+/g, ' ').trim();
+
+    // Peel purely leading / trailing atomic tokens (e.g., leading icons, trailing badges/arrows)
+    // so the LLM sees clean text without risking dropping leading/trailing icons.
+    const leadingAtoms = [];
+    const trailingAtoms = [];
+
+    while (true) {
+      const m = normalized.match(/^(\[\[ATOM_\d+\]\])\s*/);
+      if (!m) break;
+      const entry = placeholders.get(m[1]);
+      if (!entry) break;
+      leadingAtoms.push(entry.node.cloneNode(true));
+      placeholders.delete(m[1]);
+      normalized = normalized.slice(m[0].length);
+    }
+
+    while (true) {
+      const m = normalized.match(/\s*(\[\[ATOM_\d+\]\])$/);
+      if (!m) break;
+      const entry = placeholders.get(m[1]);
+      if (!entry) break;
+      trailingAtoms.unshift(entry.node.cloneNode(true));
+      placeholders.delete(m[1]);
+      normalized = normalized.slice(0, normalized.length - m[0].length);
+    }
+
+    return {
+      renderTarget,
+      text: normalized.trim(),
+      placeholders,
+      leadingAtoms,
+      trailingAtoms
+    };
   }
 
-  function buildFragmentFromTranslation(translatedText, placeholders) {
+  function buildFragmentFromTranslation(translatedText, placeholders, leadingAtoms = [], trailingAtoms = []) {
     const frag = document.createDocumentFragment();
+
+    for (const atom of leadingAtoms) {
+      frag.appendChild(atom.cloneNode(true));
+      if (atom.nodeType === Node.ELEMENT_NODE && atom.tagName !== 'BR') {
+        frag.appendChild(document.createTextNode(' '));
+      }
+    }
+
+    let normalized = String(translatedText || '')
+      .replace(/\[\[\s*(\d+)\s*\]\]/g, '[[$1]]')
+      .replace(/\[\[\s*\/\s*(\d+)\s*\]\]/g, '[[/$1]]')
+      .replace(/\[\[\s*(ATOM_\d+)\s*\]\]/g, '[[$1]]')
+      .replace(/^\s*\[SEG\s+\d+\]\s*:?\s*/i, '');
+
+    // Recover single-bracket closing markers like [/0] without corrupting valid [[/0]] tags
+    normalized = normalized.replace(/\[\[\s*\/\s*(\d+)\s*\]\]|\[\s*\/\s*(\d+)\s*\]/g, (_full, doubleId, singleId) => {
+      if (doubleId !== undefined) return `[[/${doubleId}]]`;
+      return placeholders.has(singleId) ? `[[/${singleId}]]` : '';
+    });
+
     const tokenRegex = /(\[\[ATOM_\d+\]\]|\[\[\d+\]\]|\[\[\/\d+\]\])/g;
-    const parts = translatedText.split(tokenRegex);
-    const stack = [frag];
+    const parts = normalized.split(tokenRegex);
+    const stack = [{ container: frag, wrapId: null }];
 
     for (const part of parts) {
       if (!part) continue;
       if (/^\[\[ATOM_\d+\]\]$/.test(part)) {
         const entry = placeholders.get(part);
         if (entry && entry.node) {
-          stack[stack.length - 1].appendChild(entry.node.cloneNode(true));
+          stack[stack.length - 1].container.appendChild(entry.node.cloneNode(true));
         }
         continue;
       }
       const openMatch = part.match(/^\[\[(\d+)\]\]$/);
       if (openMatch) {
-        const entry = placeholders.get(openMatch[1]);
+        const id = openMatch[1];
+        const entry = placeholders.get(id);
         if (entry && entry.template) {
           const clone = entry.template.cloneNode(false);
-          stack[stack.length - 1].appendChild(clone);
-          stack.push(clone);
+          stack[stack.length - 1].container.appendChild(clone);
+          stack.push({ container: clone, wrapId: id });
         }
         continue;
       }
       const closeMatch = part.match(/^\[\[\/(\d+)\]\]$/);
       if (closeMatch) {
-        if (stack.length > 1) {
-          stack.pop();
+        const id = closeMatch[1];
+        for (let i = stack.length - 1; i >= 1; i--) {
+          if (stack[i].wrapId === id) {
+            stack.length = i;
+            break;
+          }
         }
         continue;
       }
-      stack[stack.length - 1].appendChild(document.createTextNode(part));
+      stack[stack.length - 1].container.appendChild(document.createTextNode(part));
+    }
+
+    for (const atom of trailingAtoms) {
+      if (atom.nodeType === Node.ELEMENT_NODE && atom.tagName !== 'BR') {
+        frag.appendChild(document.createTextNode(' '));
+      }
+      frag.appendChild(atom.cloneNode(true));
     }
 
     return frag;
   }
 
   function isMeaningfulText(text) {
-    if (!text || text.length < 3) return false;
+    if (!text || text.length < 2) return false;
     const withoutTokens = text.replace(/\[\[ATOM_\d+\]\]|\[\[\/?\d+\]\]/g, '').trim();
     if (withoutTokens.length < 2) return false;
-    if (/^[\d\s.,:%$€£¥+\-/*=()[\]{}|\\<>@#!?~`'"]+$/.test(withoutTokens)) return false;
+    if (/^[\d\s.,:%$€£¥+\-/*=()[\]{}|\\<>@#!?~`'"·•—–-]+$/.test(withoutTokens)) return false;
     if (/^https?:\/\/\S+$/i.test(withoutTokens)) return false;
     return true;
   }
@@ -198,11 +506,17 @@
         if (shouldExclude(node, excludeSelector)) {
           return NodeFilter.FILTER_REJECT;
         }
-        if (BLOCK_TAGS.has(node.tagName)) {
-          return NodeFilter.FILTER_ACCEPT;
+        if (!isElementVisible(node)) {
+          return NodeFilter.FILTER_REJECT;
         }
-        if ((node.tagName === 'DIV' || node.tagName === 'SPAN') && !hasBlockChild(node)) {
-          return NodeFilter.FILTER_ACCEPT;
+        if (hasInteractiveFormDescendant(node)) {
+          return NodeFilter.FILTER_SKIP;
+        }
+        if (ACCEPT_BLOCK_TAGS.has(node.tagName)) {
+          return hasBlockOrLayoutChild(node) ? NodeFilter.FILTER_SKIP : NodeFilter.FILTER_ACCEPT;
+        }
+        if (ACCEPT_INLINE_OR_LEAF_TAGS.has(node.tagName)) {
+          return hasBlockOrLayoutChild(node) ? NodeFilter.FILTER_SKIP : NodeFilter.FILTER_ACCEPT;
         }
         return NodeFilter.FILTER_SKIP;
       }
@@ -210,30 +524,77 @@
 
     let current;
     while ((current = walker.nextNode())) {
-      if (!isElementVisible(current)) continue;
       if (current.dataset.ltId && state.records.has(Number(current.dataset.ltId))) {
         candidates.push(Number(current.dataset.ltId));
         continue;
       }
-      // Avoid nested block duplication
       if (current.parentElement && current.parentElement.closest('[data-lt-id]')) {
         continue;
       }
-      const { text, placeholders } = serializeBlockWithPlaceholders(current);
-      if (!isMeaningfulText(text)) continue;
+
+      const serialized = serializeBlockWithPlaceholders(current);
+      if (!isMeaningfulText(serialized.text)) continue;
 
       const id = state.nextId++;
       current.dataset.ltId = String(id);
-      const originalNodes = Array.from(current.childNodes)
+      const originalNodes = Array.from(serialized.renderTarget.childNodes)
         .filter((n) => !(n.nodeType === Node.ELEMENT_NODE && n.classList.contains('lt-bilingual-block')))
         .map((n) => n.cloneNode(true));
 
       state.records.set(id, {
         id,
+        kind: 'element',
         element: current,
-        sourceText: text,
-        placeholders,
+        renderTarget: serialized.renderTarget,
+        sourceText: serialized.text,
+        placeholders: serialized.placeholders,
+        leadingAtoms: serialized.leadingAtoms,
+        trailingAtoms: serialized.trailingAtoms,
         originalNodes,
+        translatedText: null
+      });
+      candidates.push(id);
+    }
+
+    // Second pass: capture bare text nodes inside skipped mixed containers
+    // (e.g. `<label><input type="radio"> Small</label>` or `<li>Heading <ul>...</ul></li>`)
+    const existingTextNodeMap = new Map();
+    for (const rec of state.records.values()) {
+      if (rec.kind === 'textnode' && rec.textNode) {
+        existingTextNodeMap.set(rec.textNode, rec.id);
+      }
+    }
+
+    const textWalker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let txt;
+    while ((txt = textWalker.nextNode())) {
+      const existingId = existingTextNodeMap.get(txt);
+      if (existingId != null) {
+        candidates.push(existingId);
+        continue;
+      }
+      const parent = txt.parentElement;
+      if (!parent || shouldExclude(parent, excludeSelector) || !isElementVisible(parent)) continue;
+      if (parent.closest('[data-lt-id]')) continue;
+      if (parent.classList && parent.classList.contains('lt-bilingual-block')) continue;
+
+      const raw = txt.nodeValue || '';
+      const trimmed = raw.trim();
+      if (!isMeaningfulText(trimmed)) continue;
+
+      const leadMatch = raw.match(/^\s*/);
+      const trailMatch = raw.match(/\s*$/);
+      const id = state.nextId++;
+
+      state.records.set(id, {
+        id,
+        kind: 'textnode',
+        textNode: txt,
+        element: parent,
+        sourceText: trimmed,
+        originalRaw: raw,
+        leadingWs: leadMatch ? leadMatch[0] : '',
+        trailingWs: trailMatch ? trailMatch[0] : '',
         translatedText: null
       });
       candidates.push(id);
@@ -242,8 +603,10 @@
     // Sort viewport-visible elements first
     const vh = window.innerHeight || 900;
     candidates.sort((aId, bId) => {
-      const aRect = state.records.get(aId).element.getBoundingClientRect();
-      const bRect = state.records.get(bId).element.getBoundingClientRect();
+      const aEl = state.records.get(aId).element;
+      const bEl = state.records.get(bId).element;
+      const aRect = aEl.getBoundingClientRect();
+      const bRect = bEl.getBoundingClientRect();
       const aInView = aRect.bottom >= 0 && aRect.top <= vh * 1.25;
       const bInView = bRect.bottom >= 0 && bRect.top <= vh * 1.25;
       if (aInView !== bInView) return aInView ? -1 : 1;
@@ -253,41 +616,106 @@
     return candidates;
   }
 
-  function applyBlockRender(record, mode) {
-    const el = record.element;
-    if (!el || !el.isConnected) return;
+  function applyTextNodeRender(record, mode) {
+    const node = record.textNode;
+    const parent = record.element;
+    if (!node || !node.isConnected || !parent || !parent.isConnected) return;
 
-    // Remove existing bilingual child if present
-    const existingBilingual = el.querySelector(':scope > .lt-bilingual-block');
-    if (existingBilingual) existingBilingual.remove();
+    const existingSpan = parent.querySelector(`:scope > span.lt-bilingual-block[data-lt-text-id="${record.id}"]`);
+    if (existingSpan) existingSpan.remove();
 
     if (mode === 'original' || !record.translatedText) {
-      el.innerHTML = '';
-      for (const n of record.originalNodes) {
-        el.appendChild(n.cloneNode(true));
-      }
-      el.removeAttribute('data-lt-mode');
+      node.nodeValue = record.originalRaw;
       return;
     }
 
     if (mode === 'replace') {
-      el.innerHTML = '';
-      el.appendChild(buildFragmentFromTranslation(record.translatedText, record.placeholders));
-      el.setAttribute('data-lt-mode', 'replace');
+      node.nodeValue = `${record.leadingWs}${record.translatedText}${record.trailingWs}`;
       return;
     }
 
     if (mode === 'bilingual') {
-      el.innerHTML = '';
+      node.nodeValue = record.originalRaw;
+      const span = document.createElement('span');
+      span.className = 'lt-bilingual-block';
+      span.setAttribute('data-lt-text-id', String(record.id));
+      span.textContent = record.translatedText;
+      node.parentNode.insertBefore(span, node.nextSibling);
+    }
+  }
+
+  function applyBlockRender(record, mode) {
+    if (record.kind === 'textnode') {
+      applyTextNodeRender(record, mode);
+      return;
+    }
+
+    const hostEl = record.element;
+    const targetEl = record.renderTarget && record.renderTarget.isConnected ? record.renderTarget : hostEl;
+    if (!hostEl || !hostEl.isConnected || !targetEl || !targetEl.isConnected) return;
+
+    const existingInHost = hostEl.querySelector(':scope > .lt-bilingual-block');
+    if (existingInHost) existingInHost.remove();
+    const existingInTarget = targetEl.querySelector(':scope > .lt-bilingual-block');
+    if (existingInTarget) existingInTarget.remove();
+
+    if (mode === 'original' || !record.translatedText) {
+      targetEl.innerHTML = '';
       for (const n of record.originalNodes) {
-        el.appendChild(n.cloneNode(true));
+        targetEl.appendChild(n.cloneNode(true));
       }
-      const isInlineHost = el.tagName === 'SPAN' || el.tagName === 'A' || el.tagName === 'LABEL';
-      const wrapper = document.createElement(isInlineHost ? 'span' : 'div');
+      hostEl.removeAttribute('data-lt-mode');
+      return;
+    }
+
+    if (mode === 'replace') {
+      targetEl.innerHTML = '';
+      targetEl.appendChild(
+        buildFragmentFromTranslation(
+          record.translatedText,
+          record.placeholders,
+          record.leadingAtoms,
+          record.trailingAtoms
+        )
+      );
+      hostEl.setAttribute('data-lt-mode', 'replace');
+      return;
+    }
+
+    if (mode === 'bilingual') {
+      targetEl.innerHTML = '';
+      for (const n of record.originalNodes) {
+        targetEl.appendChild(n.cloneNode(true));
+      }
+
+      let useInlineSpan = false;
+      try {
+        const hostDisplay = window.getComputedStyle(hostEl).display;
+        if (
+          hostEl.tagName === 'SPAN' ||
+          hostEl.tagName === 'A' ||
+          hostEl.tagName === 'LABEL' ||
+          hostEl.tagName === 'BUTTON' ||
+          hostDisplay.includes('inline') ||
+          hostDisplay.includes('flex') ||
+          hostDisplay.includes('grid')
+        ) {
+          useInlineSpan = true;
+        }
+      } catch (_) {}
+
+      const wrapper = document.createElement(useInlineSpan ? 'span' : 'div');
       wrapper.className = 'lt-bilingual-block';
-      wrapper.appendChild(buildFragmentFromTranslation(record.translatedText, record.placeholders));
-      el.appendChild(wrapper);
-      el.setAttribute('data-lt-mode', 'bilingual');
+      wrapper.appendChild(
+        buildFragmentFromTranslation(
+          record.translatedText,
+          record.placeholders,
+          record.leadingAtoms,
+          record.trailingAtoms
+        )
+      );
+      hostEl.appendChild(wrapper);
+      hostEl.setAttribute('data-lt-mode', 'bilingual');
     }
   }
 
@@ -309,8 +737,8 @@
   }
 
   function createBatches(recordIds, batchCharLimit, maxInputTokens) {
-    const limit = Math.max(200, batchCharLimit || 3072);
-    const tokenLimit = Math.max(256, (maxInputTokens || 8192) - 350);
+    const limit = Math.max(200, batchCharLimit || 2048);
+    const tokenLimit = Math.max(256, (maxInputTokens || 2048) - 350);
     const batches = [];
     let current = [];
     let chars = 0;
@@ -347,12 +775,12 @@
     const output = new Map();
 
     if (batch.length === 1) {
-      const single = cleaned.replace(/^\[SEG\s+0\]\s*\n?/i, '').trim();
+      const single = cleaned.replace(/^\[SEG\s+0\]\s*:?\s*\n?/i, '').trim();
       output.set(batch[0].id, single || batch[0].sourceText);
       return output;
     }
 
-    const regex = /\[SEG\s+(\d+)\]\s*\n?/gi;
+    const regex = /\[\s*SEG\s+(\d+)\s*\]\s*:?\s*\n?/gi;
     const hits = [];
     let m;
     while ((m = regex.exec(cleaned)) !== null) {
@@ -584,34 +1012,46 @@
         window.matchMedia &&
         window.matchMedia('(prefers-color-scheme: dark)').matches);
 
+    const posStyle = infobarPosition
+      ? `left: ${infobarPosition.left}px; top: ${infobarPosition.top}px; right: auto; bottom: auto;`
+      : 'bottom: 16px; right: 16px;';
+
     infobarShadow.innerHTML = `
       <style>
         :host { all: initial; }
         .bar {
           position: fixed;
-          top: 14px;
-          right: 16px;
+          ${posStyle}
           z-index: 2147483647;
+          box-sizing: border-box;
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
           font-size: 13px;
+          line-height: 1.3;
           color: ${isDark ? '#f8fafc' : '#0f172a'};
-          background: ${isDark ? 'rgba(30, 41, 59, 0.96)' : 'rgba(255, 255, 255, 0.96)'};
-          backdrop-filter: blur(10px);
+          background: ${isDark ? '#1e293b' : '#ffffff'};
           border: 1px solid ${isDark ? '#475569' : '#cbd5e1'};
           border-radius: 10px;
           box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22);
-          padding: 8px 12px;
-          display: flex;
+          padding: ${infobarCollapsed ? '5px 8px' : '7px 10px'};
+          display: inline-flex;
           align-items: center;
-          gap: 10px;
-          max-width: 440px;
+          gap: 8px;
+          max-width: calc(100vw - 24px);
+          user-select: none;
         }
+        .drag-handle {
+          cursor: grab;
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+        }
+        .drag-handle:active { cursor: grabbing; }
         .status {
           font-weight: 600;
           white-space: nowrap;
           font-variant-numeric: tabular-nums;
         }
-        .err { color: ${isDark ? '#fca5a5' : '#dc2626'}; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .err { color: ${isDark ? '#fca5a5' : '#dc2626'}; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .seg {
           display: inline-flex;
           background: ${isDark ? '#0f172a' : '#f1f5f9'};
@@ -625,6 +1065,7 @@
           font: inherit;
           font-size: 12px;
           font-weight: 500;
+          line-height: 1.2;
           padding: 4px 8px;
           border-radius: 5px;
           cursor: pointer;
@@ -634,33 +1075,43 @@
         button.active {
           background: ${isDark ? '#2563eb' : '#ffffff'};
           color: ${isDark ? '#ffffff' : '#1d4ed8'};
-          box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+          box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
         }
         button.cancel {
           background: ${isDark ? '#7f1d1d' : '#fee2e2'};
           color: ${isDark ? '#fecaca' : '#b91c1c'};
         }
-        button.close {
+        button.icon-btn {
           padding: 2px 6px;
           color: ${isDark ? '#94a3b8' : '#64748b'};
+        }
+        button.icon-btn:hover {
+          color: ${isDark ? '#f8fafc' : '#0f172a'};
         }
       </style>
       <div class="bar" role="region" aria-label="网页翻译控制栏">
         ${
-          state.status === 'translating'
-            ? `<span class="status">翻译中 ${state.doneBlocks}/${state.totalBlocks} (${pct}%)</span>
-               <button class="cancel" data-action="cancel">停止</button>`
-            : state.status === 'error'
-              ? `<span class="err" title="${escapeHtml(state.errorMessage)}">翻译出错: ${escapeHtml(state.errorMessage)}</span>
-                 <button data-action="retry">重试</button>`
-              : `<span class="status">已翻译</span>
-                 <div class="seg">
-                   <button class="${state.viewMode === 'replace' ? 'active' : ''}" data-mode="replace">译文</button>
-                   <button class="${state.viewMode === 'bilingual' ? 'active' : ''}" data-mode="bilingual">双语</button>
-                   <button class="${state.viewMode === 'original' ? 'active' : ''}" data-mode="original">原文</button>
-                 </div>`
+          infobarCollapsed
+            ? `<button class="status active" data-action="expand" title="展开翻译控制栏">译</button>`
+            : state.status === 'translating'
+              ? `<span class="drag-handle status" data-drag="1" title="按住拖动位置">翻译中 ${state.doneBlocks}/${state.totalBlocks} (${pct}%)</span>
+                 <button class="cancel" data-action="cancel">停止</button>`
+              : state.status === 'error'
+                ? `<span class="drag-handle err" data-drag="1" title="${escapeHtml(state.errorMessage)}">翻译出错: ${escapeHtml(state.errorMessage)}</span>
+                   <button data-action="retry">重试</button>`
+                : `<span class="drag-handle status" data-drag="1" title="按住拖动位置">已翻译</span>
+                   <div class="seg">
+                     <button class="${state.viewMode === 'replace' ? 'active' : ''}" data-mode="replace">译文</button>
+                     <button class="${state.viewMode === 'bilingual' ? 'active' : ''}" data-mode="bilingual">双语</button>
+                     <button class="${state.viewMode === 'original' ? 'active' : ''}" data-mode="original">原文</button>
+                   </div>`
         }
-        <button class="close" data-action="close" title="关闭悬浮栏">×</button>
+        ${
+          infobarCollapsed
+            ? ''
+            : `<button class="icon-btn" data-action="collapse" title="收起悬浮栏">–</button>`
+        }
+        <button class="icon-btn" data-action="close" title="关闭悬浮栏">×</button>
       </div>
     `;
 
@@ -670,11 +1121,54 @@
       });
     });
 
+    const barEl = infobarShadow.querySelector('.bar');
+    const dragEl = infobarShadow.querySelector('[data-drag]');
+    if (barEl && dragEl) {
+      dragEl.addEventListener('mousedown', (ev) => {
+        if (ev.button !== 0) return;
+        const rect = barEl.getBoundingClientRect();
+        const offsetX = ev.clientX - rect.left;
+        const offsetY = ev.clientY - rect.top;
+        const onMove = (moveEv) => {
+          const maxLeft = Math.max(4, window.innerWidth - rect.width - 4);
+          const maxTop = Math.max(4, window.innerHeight - rect.height - 4);
+          const left = Math.min(maxLeft, Math.max(4, moveEv.clientX - offsetX));
+          const top = Math.min(maxTop, Math.max(4, moveEv.clientY - offsetY));
+          infobarPosition = { left: Math.round(left), top: Math.round(top) };
+          barEl.style.left = `${infobarPosition.left}px`;
+          barEl.style.top = `${infobarPosition.top}px`;
+          barEl.style.right = 'auto';
+        };
+        const onUp = () => {
+          window.removeEventListener('mousemove', onMove);
+          window.removeEventListener('mouseup', onUp);
+        };
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+      });
+    }
+
     const cancelBtn = infobarShadow.querySelector('[data-action="cancel"]');
     if (cancelBtn) cancelBtn.addEventListener('click', cancelTranslation);
 
     const retryBtn = infobarShadow.querySelector('[data-action="retry"]');
     if (retryBtn) retryBtn.addEventListener('click', () => startTranslation());
+
+    const collapseBtn = infobarShadow.querySelector('[data-action="collapse"]');
+    if (collapseBtn) {
+      collapseBtn.addEventListener('click', () => {
+        infobarCollapsed = true;
+        renderInfobar();
+      });
+    }
+
+    const expandBtn = infobarShadow.querySelector('[data-action="expand"]');
+    if (expandBtn) {
+      expandBtn.addEventListener('click', () => {
+        infobarCollapsed = false;
+        renderInfobar();
+      });
+    }
 
     const closeBtn = infobarShadow.querySelector('[data-action="close"]');
     if (closeBtn) closeBtn.addEventListener('click', removeInfobar);
@@ -697,6 +1191,13 @@
     const shadow = selectionHost.attachShadow({ mode: 'open' });
     document.documentElement.appendChild(selectionHost);
 
+    const config = await loadConfig();
+    const isDark =
+      config.theme === 'dark' ||
+      (config.theme !== 'light' &&
+        window.matchMedia &&
+        window.matchMedia('(prefers-color-scheme: dark)').matches);
+
     const renderBox = (bodyText, isError) => {
       shadow.innerHTML = `
         <style>
@@ -707,12 +1208,13 @@
             right: 20px;
             z-index: 2147483647;
             width: 340px;
+            max-width: calc(100vw - 32px);
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
-            background: #ffffff;
-            color: #0f172a;
-            border: 1px solid #cbd5e1;
+            background: ${isDark ? '#1e293b' : '#ffffff'};
+            color: ${isDark ? '#f8fafc' : '#0f172a'};
+            border: 1px solid ${isDark ? '#475569' : '#cbd5e1'};
             border-radius: 12px;
-            box-shadow: 0 12px 32px rgba(15, 23, 42, 0.18);
+            box-shadow: 0 12px 32px rgba(15, 23, 42, 0.24);
             padding: 12px 14px;
             font-size: 13px;
             line-height: 1.55;
@@ -724,16 +1226,16 @@
             margin-bottom: 8px;
             font-weight: 600;
             font-size: 12px;
-            color: #475569;
+            color: ${isDark ? '#cbd5e1' : '#475569'};
           }
           .close {
             border: none;
             background: transparent;
             cursor: pointer;
             font-size: 16px;
-            color: #64748b;
+            color: ${isDark ? '#94a3b8' : '#64748b'};
           }
-          .body { white-space: pre-wrap; color: ${isError ? '#dc2626' : '#0f172a'}; }
+          .body { white-space: pre-wrap; color: ${isError ? (isDark ? '#fca5a5' : '#dc2626') : (isDark ? '#f8fafc' : '#0f172a')}; }
         </style>
         <div class="card">
           <div class="head">
@@ -751,7 +1253,6 @@
 
     renderBox('正在请求本地大模型翻译...', false);
     try {
-      const config = await loadConfig();
       const resp = await translateViaPort({
         text: selectedText,
         targetLang: config.targetLang,
@@ -776,7 +1277,6 @@
     }
 
     if (message.type === 'LT_START_TRANSLATE') {
-      // Reply immediately so closing the popup never breaks an active translation
       state.status = 'translating';
       state.errorMessage = '';
       sendResponse(getPublicState());
@@ -816,6 +1316,17 @@
 
     return false;
   });
+
+  // Expose pure test helpers only under explicit window flag for automated DOM verification
+  globalThis.__ATL_CONTENT_TEST__ = {
+    collectTranslatableBlocks,
+    applyBlockRender,
+    applyModeToAll,
+    serializeBlockWithPlaceholders,
+    buildFragmentFromTranslation,
+    parseBatchReply,
+    getState: () => state
+  };
 
   // Check auto-translate preferences on page load
   (async function checkAutoTranslate() {

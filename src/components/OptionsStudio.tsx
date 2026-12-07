@@ -577,7 +577,7 @@ export default function OptionsStudio({ config, onSaveConfig }: OptionsStudioPro
                 onChange={(e) => updateDraft({ showInfobar: e.target.checked })}
                 className="h-4 w-4 accent-blue-600"
               />
-              <span>在已翻译页面右上角显示页内悬浮控制栏</span>
+              <span>在已翻译页面右下角显示页内悬浮控制栏</span>
             </label>
           </div>
 
