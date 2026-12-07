@@ -574,7 +574,7 @@ export default function OptionsStudio({ config, onSaveConfig }: OptionsStudioPro
             <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
               <input
                 type="checkbox"
-                checked={draft.showInfobar}
+                checked={draft.showInfobar !== false}
                 onChange={(e) => updateDraft({ showInfobar: e.target.checked })}
                 className="h-4 w-4 accent-blue-600"
               />

@@ -1111,7 +1111,7 @@
 
   async function renderInfobar() {
     const config = await loadConfig();
-    if (!config.showInfobar || (state.status === 'idle' && state.records.size === 0)) {
+    if (config.showInfobar === false || (state.status === 'idle' && state.records.size === 0)) {
       removeInfobar();
       return;
     }
@@ -1394,6 +1394,14 @@
 
     return false;
   });
+
+  if (ext && ext.storage && ext.storage.onChanged) {
+    ext.storage.onChanged.addListener((changes) => {
+      if (changes && changes.atlConfig) {
+        renderInfobar();
+      }
+    });
+  }
 
   // Expose pure test helpers only under explicit window flag for automated DOM verification
   globalThis.__ATL_CONTENT_TEST__ = {

@@ -50,3 +50,19 @@ test('MV2 HTML pages satisfy strict CSP (no inline scripts) and JS files parse c
     assert.doesNotThrow(() => new vm.Script(code, { filename: jsRel }), `Syntax error in ${jsRel}`);
   }
 });
+
+test('extension/shared/config.js enables floating infobar and context menus by default', () => {
+  const code = fs.readFileSync(path.join(extDir, 'shared/config.js'), 'utf8');
+  const sandbox: { globalThis?: Record<string, unknown>; LocalTranslateShared?: Record<string, unknown> } = {};
+  sandbox.globalThis = sandbox as Record<string, unknown>;
+  vm.runInNewContext(code, sandbox);
+  const shared = sandbox.LocalTranslateShared as { DEFAULT_CONFIG: Record<string, unknown> };
+  assert.equal(shared.DEFAULT_CONFIG.showInfobar, true);
+  assert.equal(shared.DEFAULT_CONFIG.contextMenuMode, 'all');
+  assert.equal(shared.DEFAULT_CONFIG.maxInputTokens, 2048);
+  assert.equal(shared.DEFAULT_CONFIG.batchCharLimit, 1024);
+
+  const optionsHtml = fs.readFileSync(path.join(extDir, 'options.html'), 'utf8');
+  assert.match(optionsHtml, /<input\s+id="showInfobar"[^>]*\bchecked\b/i);
+});
+

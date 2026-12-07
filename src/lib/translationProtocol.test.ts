@@ -26,6 +26,7 @@ test('DEFAULT_EXTENSION_CONFIG matches updated user defaults', () => {
   assert.equal(DEFAULT_EXTENSION_CONFIG.timeoutSec, 360);
   assert.equal(DEFAULT_EXTENSION_CONFIG.targetLang, 'zh_CN');
   assert.equal(DEFAULT_EXTENSION_CONFIG.reasoningEffort, 'default');
+  assert.equal(DEFAULT_EXTENSION_CONFIG.showInfobar, true);
   assert.equal(DEFAULT_EXTENSION_CONFIG.contextMenuMode, 'all');
 });
 
