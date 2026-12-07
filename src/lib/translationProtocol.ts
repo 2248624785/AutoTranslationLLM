@@ -406,3 +406,61 @@ export function detectSampleTextLanguage(text: string): string {
   if (/[\u4e00-\u9fff]/.test(sample)) return 'zh_CN';
   return 'en_US';
 }
+
+export function normalizeAndBalancePlaceholderParts(
+  translatedText: string,
+  validWrapIds: Iterable<string>
+): { parts: string[]; unclosedOpenIndices: Set<number> } {
+  const validIds = new Set(validWrapIds);
+  let normalized = String(translatedText || '')
+    .replace(/\[\[\s*(\d+)\s*\]\]/g, '[[$1]]')
+    .replace(/\[\[\s*\/\s*(\d+)\s*\]\]/g, '[[/$1]]')
+    .replace(/\[\[\s*(ATOM_\d+)\s*\]\]/g, '[[$1]]')
+    .replace(/^\s*\[SEG\s+\d+\]\s*:?\s*/i, '');
+
+  normalized = normalized
+    .replace(/\[\[\s*(\d+)\s*\]\]|\[\[\s*(\d+)\s*\]/g, (_full, exactId, halfOpenId) => {
+      if (exactId !== undefined) return `[[${exactId}]]`;
+      return validIds.has(halfOpenId) ? `[[${halfOpenId}]]` : '';
+    })
+    .replace(
+      /\[\[\s*\/\s*(\d+)\s*\]\]|\[\s*\/\s*(\d+)\s*\]\]|\[\s*\/\s*(\d+)\s*\]/g,
+      (_full, doubleId, halfCloseId, singleId) => {
+        if (doubleId !== undefined) return `[[/${doubleId}]]`;
+        const id = halfCloseId !== undefined ? halfCloseId : singleId;
+        return validIds.has(id) ? `[[/${id}]]` : '';
+      }
+    );
+
+  const tokenRegex = /(\[\[ATOM_\d+\]\]|\[\[\d+\]\]|\[\[\/\d+\]\])/g;
+  const parts = normalized.split(tokenRegex).filter(Boolean);
+  const simStack: Array<{ id: string; partIndex: number }> = [];
+
+  for (let idx = 0; idx < parts.length; idx++) {
+    const part = parts[idx];
+    const openMatch = part.match(/^\[\[(\d+)\]\]$/);
+    if (openMatch) {
+      const id = openMatch[1];
+      if (validIds.has(id)) {
+        simStack.push({ id, partIndex: idx });
+      }
+      continue;
+    }
+    const closeMatch = part.match(/^\[\[\/(\d+)\]\]$/);
+    if (closeMatch) {
+      const id = closeMatch[1];
+      for (let i = simStack.length - 1; i >= 0; i--) {
+        if (simStack[i].id === id) {
+          simStack.length = i;
+          break;
+        }
+      }
+    }
+  }
+
+  return {
+    parts,
+    unclosedOpenIndices: new Set(simStack.map((item) => item.partIndex)),
+  };
+}
+

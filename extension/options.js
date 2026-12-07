@@ -142,7 +142,7 @@
     fields.maxInputTokens.value = cfg.maxInputTokens || 2048;
     fields.maxTokens.value = cfg.maxTokens || 8192;
     fields.concurrency.value = cfg.concurrency;
-    fields.batchCharLimit.value = cfg.batchCharLimit || 2048;
+    fields.batchCharLimit.value = cfg.batchCharLimit || 1024;
     fields.timeoutSec.value = cfg.timeoutSec;
     fields.stream.checked = Boolean(cfg.stream);
     fields.systemPrompt.value = cfg.systemPrompt || DEFAULT_SYSTEM_PROMPT;

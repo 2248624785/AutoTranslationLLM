@@ -331,6 +331,47 @@
     return target;
   }
 
+  function unwrapChainedWrapper(rootNode) {
+    const outerClone = rootNode.cloneNode(false);
+    let insertLeaf = outerClone;
+    let innerNode = rootNode;
+    let containsLink = rootNode.tagName === 'A';
+
+    while (true) {
+      const meaningful = Array.from(innerNode.childNodes).filter((child) => {
+        if (child.nodeType === Node.TEXT_NODE) {
+          return Boolean((child.nodeValue || '').trim());
+        }
+        return !(child.nodeType === Node.ELEMENT_NODE && child.classList && child.classList.contains('lt-bilingual-block'));
+      });
+
+      if (meaningful.length !== 1) break;
+      const only = meaningful[0];
+      if (
+        only.nodeType === Node.ELEMENT_NODE &&
+        WRAPPER_INLINE_TAGS.has(only.tagName) &&
+        !isChildNodeHidden(only) &&
+        !NON_TRANSLATABLE_TAGS.has(only.tagName)
+      ) {
+        try {
+          if (BLOCK_DISPLAY_VALUES.has(window.getComputedStyle(only).display)) {
+            break;
+          }
+        } catch (_) {}
+        if (only.tagName === 'A' && containsLink) break;
+        const childClone = only.cloneNode(false);
+        insertLeaf.appendChild(childClone);
+        insertLeaf = childClone;
+        if (only.tagName === 'A') containsLink = true;
+        innerNode = only;
+        continue;
+      }
+      break;
+    }
+
+    return { template: outerClone, contentNode: innerNode, containsLink };
+  }
+
   function serializeBlockWithPlaceholders(el) {
     const renderTarget = unwrapSingleInlineTarget(el);
     const placeholders = new Map();
@@ -359,9 +400,10 @@
         return token;
       }
       if (WRAPPER_INLINE_TAGS.has(tag)) {
-        const inner = Array.from(node.childNodes).map(walk).join('');
+        const { template, contentNode, containsLink } = unwrapChainedWrapper(node);
+        const inner = Array.from(contentNode.childNodes).map(walk).join('');
         if (!inner.trim()) {
-          if (hasVisualContent(node)) {
+          if (hasVisualContent(node) || (contentNode !== node && hasVisualContent(contentNode))) {
             const token = `[[ATOM_${atomCounter++}]]`;
             placeholders.set(token, { type: 'atom', node: node.cloneNode(true), hiddenOrVisual: true });
             return token;
@@ -371,7 +413,7 @@
         const idx = wrapCounter++;
         const openToken = `[[${idx}]]`;
         const closeToken = `[[/${idx}]]`;
-        placeholders.set(String(idx), { type: 'wrap', tag, template: node.cloneNode(false) });
+        placeholders.set(String(idx), { type: 'wrap', tag, containsLink, template });
         return `${openToken}${inner}${closeToken}`;
       }
       return Array.from(node.childNodes).map(walk).join('');
@@ -434,17 +476,57 @@
       .replace(/\[\[\s*(ATOM_\d+)\s*\]\]/g, '[[$1]]')
       .replace(/^\s*\[SEG\s+\d+\]\s*:?\s*/i, '');
 
-    // Recover single-bracket closing markers like [/0] without corrupting valid [[/0]] tags
-    normalized = normalized.replace(/\[\[\s*\/\s*(\d+)\s*\]\]|\[\s*\/\s*(\d+)\s*\]/g, (_full, doubleId, singleId) => {
-      if (doubleId !== undefined) return `[[/${doubleId}]]`;
-      return placeholders.has(singleId) ? `[[/${singleId}]]` : '';
-    });
+    // Recover malformed half-double-bracket opens like [[0] and single/half closes like [/0] or [/0]]
+    // without touching intact [[0]] / [[/0]] tags or single-bracket citations like [1].
+    normalized = normalized
+      .replace(/\[\[\s*(\d+)\s*\]\]|\[\[\s*(\d+)\s*\]/g, (_full, exactId, halfOpenId) => {
+        if (exactId !== undefined) return `[[${exactId}]]`;
+        return placeholders.has(halfOpenId) ? `[[${halfOpenId}]]` : '';
+      })
+      .replace(
+        /\[\[\s*\/\s*(\d+)\s*\]\]|\[\s*\/\s*(\d+)\s*\]\]|\[\s*\/\s*(\d+)\s*\]/g,
+        (_full, doubleId, halfCloseId, singleId) => {
+          if (doubleId !== undefined) return `[[/${doubleId}]]`;
+          const id = halfCloseId !== undefined ? halfCloseId : singleId;
+          return placeholders.has(id) ? `[[/${id}]]` : '';
+        }
+      );
 
     const tokenRegex = /(\[\[ATOM_\d+\]\]|\[\[\d+\]\]|\[\[\/\d+\]\])/g;
     const parts = normalized.split(tokenRegex);
-    const stack = [{ container: frag, wrapId: null }];
 
-    for (const part of parts) {
+    // Pre-pass: detect unclosed opening [[id]] tags so a dropped closing tag from an LLM
+    // never wraps the entire remaining paragraph in an unclosed <a> / <i> / <b>.
+    const simStack = [];
+    for (let idx = 0; idx < parts.length; idx++) {
+      const part = parts[idx];
+      if (!part) continue;
+      const openMatch = part.match(/^\[\[(\d+)\]\]$/);
+      if (openMatch) {
+        const id = openMatch[1];
+        const entry = placeholders.get(id);
+        if (entry && entry.template) {
+          simStack.push({ id, partIndex: idx });
+        }
+        continue;
+      }
+      const closeMatch = part.match(/^\[\[\/(\d+)\]\]$/);
+      if (closeMatch) {
+        const id = closeMatch[1];
+        for (let i = simStack.length - 1; i >= 0; i--) {
+          if (simStack[i].id === id) {
+            simStack.length = i;
+            break;
+          }
+        }
+      }
+    }
+    const unclosedOpenIndices = new Set(simStack.map((item) => item.partIndex));
+
+    const stack = [{ container: frag, wrapId: null, containsLink: false }];
+
+    for (let idx = 0; idx < parts.length; idx++) {
+      const part = parts[idx];
       if (!part) continue;
       if (/^\[\[ATOM_\d+\]\]$/.test(part)) {
         const entry = placeholders.get(part);
@@ -455,12 +537,28 @@
       }
       const openMatch = part.match(/^\[\[(\d+)\]\]$/);
       if (openMatch) {
+        if (unclosedOpenIndices.has(idx)) {
+          continue;
+        }
         const id = openMatch[1];
         const entry = placeholders.get(id);
         if (entry && entry.template) {
-          const clone = entry.template.cloneNode(false);
+          const isLink = Boolean(entry.containsLink || entry.tag === 'A');
+          if (isLink) {
+            for (let i = stack.length - 1; i >= 1; i--) {
+              if (stack[i].containsLink) {
+                stack.length = i;
+                break;
+              }
+            }
+          }
+          const clone = entry.template.cloneNode(true);
+          let insertContainer = clone;
+          while (insertContainer.firstElementChild) {
+            insertContainer = insertContainer.firstElementChild;
+          }
           stack[stack.length - 1].container.appendChild(clone);
-          stack.push({ container: clone, wrapId: id });
+          stack.push({ container: insertContainer, wrapId: id, containsLink: isLink });
         }
         continue;
       }

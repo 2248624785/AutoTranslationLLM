@@ -7,6 +7,7 @@ import {
   createSegmentBatches,
   detectSampleTextLanguage,
   extractChatResponseText,
+  normalizeAndBalancePlaceholderParts,
   normalizeChatCompletionsUrl,
   normalizeModelsUrl,
   parseExtraBodyJson,
@@ -157,4 +158,22 @@ test('stripThinkingTags and extractChatResponseText handle Qwen <think> and Gemm
     }),
     '兜底文本'
   );
+});
+
+test('normalizeAndBalancePlaceholderParts detects unclosed openings and repairs malformed brackets safely', () => {
+  const unclosedLink = normalizeAndBalancePlaceholderParts(
+    '[[0]]乔治·华盛顿在18世纪被描绘了数次。例如[[5]]雅典图画馆肖像[[/5]]，引用[1]。',
+    ['0', '5']
+  );
+  assert.equal(unclosedLink.parts[0], '[[0]]');
+  assert.equal(unclosedLink.unclosedOpenIndices.has(0), true);
+  assert.equal(unclosedLink.unclosedOpenIndices.has(unclosedLink.parts.indexOf('[[5]]')), false);
+  assert.equal(unclosedLink.parts.join('').includes('[1]'), true);
+
+  const repairedBrackets = normalizeAndBalancePlaceholderParts(
+    '[[0]第一段[/0] 以及 [[1]]第二段[/1]] 还有 [/99]',
+    ['0', '1']
+  );
+  assert.deepEqual(repairedBrackets.parts, ['[[0]]', '第一段', '[[/0]]', ' 以及 ', '[[1]]', '第二段', '[[/1]]', ' 还有 ']);
+  assert.equal(repairedBrackets.unclosedOpenIndices.size, 0);
 });
