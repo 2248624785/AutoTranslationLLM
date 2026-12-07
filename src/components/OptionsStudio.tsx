@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Eye, EyeOff, RotateCcw } from 'lucide-react';
 import {
+  type ContextMenuMode,
   DEFAULT_EXTENSION_CONFIG,
   DEFAULT_SYSTEM_PROMPT,
   ENDPOINT_PRESETS,
@@ -579,6 +580,23 @@ export default function OptionsStudio({ config, onSaveConfig }: OptionsStudioPro
               />
               <span>在已翻译页面右上角显示页内悬浮控制栏</span>
             </label>
+          </div>
+
+          <div className="md:col-span-3">
+            <label htmlFor="opt-context-menu-mode" className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+              网页右键菜单显示
+            </label>
+            <select
+              id="opt-context-menu-mode"
+              value={draft.contextMenuMode || 'all'}
+              onChange={(e) => updateDraft({ contextMenuMode: e.target.value as ContextMenuMode })}
+              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            >
+              <option value="all">显示全部（使用 LLM 翻译此页 + 翻译选中文本）</option>
+              <option value="page">仅显示“使用 LLM 翻译此页”</option>
+              <option value="selection">仅显示“使用 LLM 翻译选中文本”</option>
+              <option value="none">不显示右键菜单</option>
+            </select>
           </div>
 
           <div className="md:col-span-3">

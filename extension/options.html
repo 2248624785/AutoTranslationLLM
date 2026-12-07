@@ -183,6 +183,17 @@
             </div>
 
             <div class="field full">
+              <label for="contextMenuMode">网页右键菜单显示</label>
+              <select id="contextMenuMode">
+                <option value="all">显示全部（使用 LLM 翻译此页 + 翻译选中文本）</option>
+                <option value="page">仅显示“使用 LLM 翻译此页”</option>
+                <option value="selection">仅显示“使用 LLM 翻译选中文本”</option>
+                <option value="none">不显示右键菜单</option>
+              </select>
+              <span class="hint">控制右键点击网页或选中文字时是否显示扩展快捷菜单，保存后立即生效。</span>
+            </div>
+
+            <div class="field full">
               <label for="excludeSelectors">忽略翻译的 CSS 选择器</label>
               <input id="excludeSelectors" type="text" class="mono" />
             </div>

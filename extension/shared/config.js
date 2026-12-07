@@ -25,6 +25,7 @@
     displayMode: 'replace',
     theme: 'auto',
     showInfobar: true,
+    contextMenuMode: 'all',
     excludeSelectors:
       'code, pre, kbd, samp, var, script, style, noscript, textarea, input, select, svg, [translate="no"], .notranslate',
     alwaysTranslateLangs: [],
@@ -40,7 +41,8 @@
     { value: 'minimal', label: '极低 (minimal)' },
     { value: 'low', label: '低 (low)' },
     { value: 'medium', label: '中 (medium)' },
-    { value: 'high', label: '高 (high)' }
+    { value: 'high', label: '高 (high)' },
+    { value: 'xhigh', label: '超高 (xhigh)' }
   ];
 
   const ENDPOINT_PRESETS = [

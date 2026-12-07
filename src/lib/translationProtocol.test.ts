@@ -12,6 +12,7 @@ import {
   normalizeModelsUrl,
   parseExtraBodyJson,
   parseTranslatedSegments,
+  resolveContextMenuVisibility,
   stripThinkingTags,
 } from './translationProtocol';
 
@@ -25,6 +26,7 @@ test('DEFAULT_EXTENSION_CONFIG matches updated user defaults', () => {
   assert.equal(DEFAULT_EXTENSION_CONFIG.timeoutSec, 360);
   assert.equal(DEFAULT_EXTENSION_CONFIG.targetLang, 'zh_CN');
   assert.equal(DEFAULT_EXTENSION_CONFIG.reasoningEffort, 'default');
+  assert.equal(DEFAULT_EXTENSION_CONFIG.contextMenuMode, 'all');
 });
 
 test('LANGUAGES include ISO 3166 country/region codes', () => {
@@ -176,4 +178,12 @@ test('normalizeAndBalancePlaceholderParts detects unclosed openings and repairs 
   );
   assert.deepEqual(repairedBrackets.parts, ['[[0]]', '第一段', '[[/0]]', ' 以及 ', '[[1]]', '第二段', '[[/1]]', ' 还有 ']);
   assert.equal(repairedBrackets.unclosedOpenIndices.size, 0);
+});
+
+test('resolveContextMenuVisibility maps all, page, selection, and none modes accurately', () => {
+  assert.deepEqual(resolveContextMenuVisibility('all'), { page: true, selection: true });
+  assert.deepEqual(resolveContextMenuVisibility('page'), { page: true, selection: false });
+  assert.deepEqual(resolveContextMenuVisibility('selection'), { page: false, selection: true });
+  assert.deepEqual(resolveContextMenuVisibility('none'), { page: false, selection: false });
+  assert.deepEqual(resolveContextMenuVisibility(undefined), { page: true, selection: true });
 });

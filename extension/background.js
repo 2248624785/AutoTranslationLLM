@@ -342,29 +342,98 @@
   }
 
   // Context menu registration (MV2 compatible across Firefox 140 & Chromium 120)
-  function registerContextMenus() {
-    if (!ext.contextMenus) return;
+  let menuSyncQueue = Promise.resolve();
+
+  function getContextMenuVisibility(cfg) {
+    const mode = cfg && typeof cfg.contextMenuMode === 'string' ? cfg.contextMenuMode : 'all';
+    if (mode === 'none') return { page: false, selection: false };
+    if (mode === 'page') return { page: true, selection: false };
+    if (mode === 'selection') return { page: false, selection: true };
+    return { page: true, selection: true };
+  }
+
+  function removeAllContextMenus() {
+    if (!ext.contextMenus) return Promise.resolve();
+    return new Promise((resolve) => {
+      try {
+        let settled = false;
+        const done = () => {
+          if (!settled) {
+            settled = true;
+            resolve();
+          }
+        };
+        const maybePromise = ext.contextMenus.removeAll(done);
+        if (maybePromise && typeof maybePromise.then === 'function') {
+          maybePromise.then(done, done);
+        }
+      } catch (_) {
+        resolve();
+      }
+    });
+  }
+
+  function createContextMenuItem(props) {
     try {
-      ext.contextMenus.removeAll(() => {
-        ext.contextMenus.create({
-          id: 'lt-translate-page',
-          title: '使用 LLM 翻译此页',
-          contexts: ['page']
+      if (typeof chrome !== 'undefined' && ext === chrome) {
+        ext.contextMenus.create(props, () => {
+          void (ext.runtime && ext.runtime.lastError);
         });
-        ext.contextMenus.create({
-          id: 'lt-translate-selection',
-          title: '使用 LLM 翻译选中文本',
-          contexts: ['selection']
-        });
-      });
+      } else {
+        ext.contextMenus.create(props);
+      }
     } catch (_) {}
   }
 
+  function registerContextMenus(overrideConfig) {
+    if (!ext.contextMenus) return Promise.resolve();
+    menuSyncQueue = menuSyncQueue
+      .then(async () => {
+        const cfg = overrideConfig || (await loadConfig());
+        const visibility = getContextMenuVisibility(cfg);
+        await removeAllContextMenus();
+        if (visibility.page) {
+          createContextMenuItem({
+            id: 'lt-translate-page',
+            title: '使用 LLM 翻译此页',
+            contexts: ['page']
+          });
+        }
+        if (visibility.selection) {
+          createContextMenuItem({
+            id: 'lt-translate-selection',
+            title: '使用 LLM 翻译选中文本',
+            contexts: ['selection']
+          });
+        }
+      })
+      .catch(() => {});
+    return menuSyncQueue;
+  }
+
   if (ext.runtime && ext.runtime.onInstalled) {
-    ext.runtime.onInstalled.addListener(registerContextMenus);
+    ext.runtime.onInstalled.addListener(() => {
+      registerContextMenus();
+    });
   }
   if (ext.runtime && ext.runtime.onStartup) {
-    ext.runtime.onStartup.addListener(registerContextMenus);
+    ext.runtime.onStartup.addListener(() => {
+      registerContextMenus();
+    });
+  }
+  if (ext.storage && ext.storage.onChanged) {
+    ext.storage.onChanged.addListener((changes) => {
+      if (changes && changes.atlConfig && changes.atlConfig.newValue) {
+        const nextMode = changes.atlConfig.newValue.contextMenuMode || 'all';
+        const prevMode =
+          changes.atlConfig.oldValue && changes.atlConfig.oldValue.contextMenuMode
+            ? changes.atlConfig.oldValue.contextMenuMode
+            : null;
+        if (nextMode !== prevMode) {
+          registerContextMenus(changes.atlConfig.newValue);
+        }
+      }
+    });
   }
   registerContextMenus();
 

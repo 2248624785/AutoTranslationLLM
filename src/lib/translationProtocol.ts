@@ -2,6 +2,7 @@ export type DisplayMode = 'replace' | 'bilingual';
 export type BrowserChromeStyle = 'chromium' | 'firefox';
 export type ReasoningEffort = 'default' | 'none' | 'off' | 'on' | 'minimal' | 'low' | 'medium' | 'high';
 export type ThemePreference = 'auto' | 'light' | 'dark';
+export type ContextMenuMode = 'all' | 'page' | 'selection' | 'none';
 
 export interface ExtensionConfig {
   apiBaseUrl: string;
@@ -23,6 +24,7 @@ export interface ExtensionConfig {
   displayMode: DisplayMode;
   theme: ThemePreference;
   showInfobar: boolean;
+  contextMenuMode: ContextMenuMode;
   excludeSelectors: string;
   alwaysTranslateLangs: string[];
   neverTranslateDomains: string[];
@@ -123,6 +125,7 @@ export const DEFAULT_EXTENSION_CONFIG: ExtensionConfig = {
   displayMode: 'replace',
   theme: 'auto',
   showInfobar: true,
+  contextMenuMode: 'all',
   excludeSelectors:
     'code, pre, kbd, samp, var, script, style, noscript, textarea, input, select, svg, [translate="no"], .notranslate',
   alwaysTranslateLangs: [],
@@ -463,4 +466,15 @@ export function normalizeAndBalancePlaceholderParts(
     unclosedOpenIndices: new Set(simStack.map((item) => item.partIndex)),
   };
 }
+
+export function resolveContextMenuVisibility(mode?: ContextMenuMode | string): {
+  page: boolean;
+  selection: boolean;
+} {
+  if (mode === 'none') return { page: false, selection: false };
+  if (mode === 'page') return { page: true, selection: false };
+  if (mode === 'selection') return { page: false, selection: true };
+  return { page: true, selection: true };
+}
+
 

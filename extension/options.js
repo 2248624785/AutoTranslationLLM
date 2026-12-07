@@ -35,6 +35,7 @@
     displayMode: document.getElementById('displayMode'),
     theme: document.getElementById('theme'),
     showInfobar: document.getElementById('showInfobar'),
+    contextMenuMode: document.getElementById('contextMenuMode'),
     excludeSelectors: document.getElementById('excludeSelectors')
   };
 
@@ -155,6 +156,7 @@
     fields.displayMode.value = cfg.displayMode || 'replace';
     fields.theme.value = cfg.theme || 'auto';
     fields.showInfobar.checked = cfg.showInfobar !== false;
+    fields.contextMenuMode.value = cfg.contextMenuMode || 'all';
     fields.excludeSelectors.value = cfg.excludeSelectors || DEFAULT_CONFIG.excludeSelectors;
 
     applyTheme(fields.theme.value);
@@ -192,6 +194,7 @@
       displayMode: fields.displayMode.value,
       theme: fields.theme.value,
       showInfobar: Boolean(fields.showInfobar.checked),
+      contextMenuMode: fields.contextMenuMode.value || 'all',
       excludeSelectors: fields.excludeSelectors.value.trim(),
       neverTranslateDomains: currentRules.neverTranslateDomains,
       alwaysTranslateLangs: currentRules.alwaysTranslateLangs,
