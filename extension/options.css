@@ -357,13 +357,15 @@ input[type="range"] {
   color: var(--muted);
 }
 
-.page-footer a {
-  color: inherit;
+.page-footer a,
+.page-footer a:link,
+.page-footer a:visited {
+  color: var(--primary);
   text-decoration: none;
 }
 
 .page-footer a:hover {
-  color: var(--text);
+  color: var(--primary-hover);
   text-decoration: underline;
 }
 
