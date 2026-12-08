@@ -103,7 +103,7 @@ export const LANGUAGES = [
 ] as const;
 
 export const DEFAULT_SYSTEM_PROMPT =
-  'You are a precise browser webpage translation engine. Translate the user text naturally and accurately into {{targetLang}}. Preserve all inline placeholder tokens like [[0]], [[/0]], [[ATOM_0]] and batch segment markers like [SEG 0] exactly as written without translating or altering them. Output only the translated result with no extra commentary.';
+  'You are a precise browser webpage translation engine. Translate the user text naturally and accurately into {{targetLang}}. Preserve all batch markers like [SEG 0] and inline placeholders like [[0]]...[[/0]] and [[ATOM_0]] exactly: always wrap the translated link/styled phrase with the matching [[n]] and [[/n]] tags (Example: "See [[0]]documentation[[/0]]." -> "请参阅[[0]]文档[[/0]]。"). Output only the translated result with no extra commentary.';
 
 export const DEFAULT_EXTENSION_CONFIG: ExtensionConfig = {
   apiBaseUrl: 'http://127.0.0.1:80/v1',
@@ -410,33 +410,131 @@ export function detectSampleTextLanguage(text: string): string {
   return 'en_US';
 }
 
+export interface PlaceholderBalanceOptions {
+  isStreaming?: boolean;
+  sourceHasDoubleBrackets?: boolean;
+  wrapSourceLengths?: Record<string, number> | Map<string, number>;
+}
+
+export function sanitizeStreamingTextTail(text: string): string {
+  return String(text || '').replace(/(\[\[?\/?(?:ATOM_)?[A-Za-z0-9_]*|\[SEG(?:\s+\d*)?)$/i, '');
+}
+
 export function normalizeAndBalancePlaceholderParts(
   translatedText: string,
-  validWrapIds: Iterable<string>
+  validWrapIds: Iterable<string>,
+  options: PlaceholderBalanceOptions = {}
 ): { parts: string[]; unclosedOpenIndices: Set<number> } {
   const validIds = new Set(validWrapIds);
+  const { isStreaming = false, sourceHasDoubleBrackets = false, wrapSourceLengths } = options;
+
+  const getSourceLen = (id: string): number => {
+    if (!wrapSourceLengths) return 24;
+    if (wrapSourceLengths instanceof Map) return wrapSourceLengths.get(id) ?? 24;
+    return wrapSourceLengths[id] ?? 24;
+  };
+
   let normalized = String(translatedText || '')
     .replace(/\[\[\s*(\d+)\s*\]\]/g, '[[$1]]')
     .replace(/\[\[\s*\/\s*(\d+)\s*\]\]/g, '[[/$1]]')
     .replace(/\[\[\s*(ATOM_\d+)\s*\]\]/g, '[[$1]]')
     .replace(/^\s*\[SEG\s+\d+\]\s*:?\s*/i, '');
 
+  if (isStreaming) {
+    normalized = sanitizeStreamingTextTail(normalized);
+  }
+
+  // Recover malformed brackets: [[0], [0]], [[/0, [/0]], [/0], and paired [0]...[/0]
   normalized = normalized
-    .replace(/\[\[\s*(\d+)\s*\]\]|\[\[\s*(\d+)\s*\]/g, (_full, exactId, halfOpenId) => {
+    .replace(/\[\[\s*(\d+)\s*\]\]|\[\[\s*(\d+)\s*\]|(?<!\[)\[\s*(\d+)\s*\]\]/g, (_full, exactId, halfRightId, halfLeftId) => {
       if (exactId !== undefined) return `[[${exactId}]]`;
-      return validIds.has(halfOpenId) ? `[[${halfOpenId}]]` : '';
+      const id = halfRightId !== undefined ? halfRightId : halfLeftId;
+      return validIds.has(id) ? `[[${id}]]` : '';
     })
     .replace(
-      /\[\[\s*\/\s*(\d+)\s*\]\]|\[\s*\/\s*(\d+)\s*\]\]|\[\s*\/\s*(\d+)\s*\]/g,
-      (_full, doubleId, halfCloseId, singleId) => {
+      /\[\[\s*\/\s*(\d+)\s*\]\]|\[\s*\/\s*(\d+)\s*\]\]|\[\[\s*\/\s*(\d+)\s*\](?!\])|\[\s*\/\s*(\d+)\s*\]|\[\[\s*\/\s*(\d+)(?=[\s.,;!?。！？，、]|$)/g,
+      (_full, doubleId, halfCloseId, halfOpenSlashId, singleId, bareSlashId) => {
         if (doubleId !== undefined) return `[[/${doubleId}]]`;
-        const id = halfCloseId !== undefined ? halfCloseId : singleId;
+        const id = halfCloseId ?? halfOpenSlashId ?? singleId ?? bareSlashId;
         return validIds.has(id) ? `[[/${id}]]` : '';
       }
     );
 
+  // Recover paired single-bracket [0]...[[/0]] without touching standalone citations like [1] or [16]
+  normalized = normalized.replace(/(?<!\[)\[(\d+)\](?!\])/g, (full, id, offset: number, whole: string) => {
+    if (!validIds.has(id)) return full;
+    const after = whole.slice(offset + full.length);
+    return after.includes(`[[/${id}]]`) ? `[[${id}]]` : full;
+  });
+
+  if (validIds.size > 0 && !sourceHasDoubleBrackets) {
+    normalized = normalized
+      .replace(/(?<!\[)\[\[(?!\d+\]\]|\/\d+\]\]|ATOM_\d+\]\])/g, '')
+      .replace(/(?<!\[\[\d+|\[\[\/\d+|\[\[ATOM_\d+)\]\](?!\])/g, '');
+  }
+
   const tokenRegex = /(\[\[ATOM_\d+\]\]|\[\[\d+\]\]|\[\[\/\d+\]\])/g;
   const parts = normalized.split(tokenRegex).filter(Boolean);
+
+  if (!isStreaming) {
+    // Attempt bounded auto-close for unclosed [[id]] before next placeholder or short clause end
+    for (let idx = 0; idx < parts.length; idx++) {
+      const openMatch = parts[idx].match(/^\[\[(\d+)\]\]$/);
+      if (!openMatch) continue;
+      const id = openMatch[1];
+      if (!validIds.has(id)) continue;
+
+      let matchedClose = false;
+      for (let j = idx + 1; j < parts.length; j++) {
+        if (parts[j] === `[[/${id}]]`) {
+          matchedClose = true;
+          break;
+        }
+      }
+      if (matchedClose) continue;
+
+      const maxSpan = Math.max(48, getSourceLen(id) * 2.5);
+      let accLen = 0;
+      let insertAt = -1;
+      for (let j = idx + 1; j < parts.length; j++) {
+        const p = parts[j];
+        if (/^\[\[/.test(p)) {
+          insertAt = j;
+          break;
+        }
+        const sentenceBreak = p.search(/[。！？.!?\n]/);
+        if (sentenceBreak !== -1) {
+          const after = p.slice(sentenceBreak);
+          const restIsOnlyPunct =
+            /^[。！？.!?\s]*$/.test(after) &&
+            parts.slice(j + 1).every((tail) => /^[。！？.!?\s]*$/.test(tail));
+          if (restIsOnlyPunct && accLen + sentenceBreak <= maxSpan && sentenceBreak > 0) {
+            const before = p.slice(0, sentenceBreak);
+            parts.splice(j, 1, before, `[[/${id}]]`, after);
+            insertAt = -2;
+          }
+          break;
+        }
+        accLen += p.length;
+        if (accLen > maxSpan) {
+          break;
+        }
+      }
+      if (insertAt > idx) {
+        // Trim trailing connector like "和" / "and" right before the next placeholder
+        const prev = parts[insertAt - 1];
+        const conn = prev ? prev.match(/^(.*?)(\s*(?:和|与|及|and|or)\s*)$/i) : null;
+        if (conn && conn[1]) {
+          parts.splice(insertAt - 1, 1, conn[1], `[[/${id}]]`, conn[2]);
+        } else {
+          parts.splice(insertAt, 0, `[[/${id}]]`);
+        }
+      } else if (insertAt === -1 && accLen > 0 && accLen <= maxSpan) {
+        parts.push(`[[/${id}]]`);
+      }
+    }
+  }
+
   const simStack: Array<{ id: string; partIndex: number }> = [];
 
   for (let idx = 0; idx < parts.length; idx++) {
@@ -465,6 +563,66 @@ export function normalizeAndBalancePlaceholderParts(
     parts,
     unclosedOpenIndices: new Set(simStack.map((item) => item.partIndex)),
   };
+}
+
+export interface PartialSegmentUpdate {
+  text: string;
+  complete: boolean;
+}
+
+export function parsePartialTranslatedSegments(
+  partialResponse: string,
+  segments: TextSegment[]
+): Map<number, PartialSegmentUpdate> {
+  const result = new Map<number, PartialSegmentUpdate>();
+  const cleaned = String(partialResponse || '').trim();
+  if (!cleaned || segments.length === 0) return result;
+
+  if (segments.length === 1) {
+    const single = sanitizeStreamingTextTail(cleaned.replace(/^\s*\[SEG\s+0\]\s*:?\s*\n?/i, '')).trim();
+    if (single) {
+      result.set(segments[0].id, { text: single, complete: false });
+    }
+    return result;
+  }
+
+  const markerRegex = /\[\s*SEG\s+(\d+)\s*\]\s*:?\s*\n?/gi;
+  const hits: Array<{ idx: number; start: number; contentStart: number }> = [];
+  let m: RegExpExecArray | null;
+  while ((m = markerRegex.exec(cleaned)) !== null) {
+    hits.push({
+      idx: Number(m[1]),
+      start: m.index,
+      contentStart: m.index + m[0].length,
+    });
+  }
+
+  if (hits.length > 0) {
+    for (let i = 0; i < hits.length; i++) {
+      const cur = hits[i];
+      const next = hits[i + 1];
+      const isComplete = Boolean(next);
+      const rawSlice = cleaned.slice(cur.contentStart, next ? next.start : cleaned.length);
+      const slice = (isComplete ? rawSlice : sanitizeStreamingTextTail(rawSlice)).trim();
+      const targetSeg = segments[cur.idx];
+      if (targetSeg && slice) {
+        result.set(targetSeg.id, { text: slice, complete: isComplete });
+      }
+    }
+    return result;
+  }
+
+  // Fallback when LLM omitted [SEG N] markers during streaming: split on double newlines
+  const parts = cleaned.split(/\n{2,}/);
+  for (let i = 0; i < parts.length && i < segments.length; i++) {
+    const isComplete = i < parts.length - 1;
+    const raw = parts[i];
+    const slice = (isComplete ? raw : sanitizeStreamingTextTail(raw)).trim();
+    if (slice) {
+      result.set(segments[i].id, { text: slice, complete: isComplete });
+    }
+  }
+  return result;
 }
 
 export function resolveContextMenuVisibility(mode?: ContextMenuMode | string): {

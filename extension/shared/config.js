@@ -3,7 +3,7 @@
   'use strict';
 
   const DEFAULT_SYSTEM_PROMPT =
-    'You are a precise browser webpage translation engine. Translate the user text naturally and accurately into {{targetLang}}. Preserve all inline placeholder tokens like [[0]], [[/0]], [[ATOM_0]] and batch segment markers like [SEG 0] exactly as written without translating or modifying them. Output only the translated text with no extra commentary.';
+    'You are a precise browser webpage translation engine. Translate the user text naturally and accurately into {{targetLang}}. Preserve all batch markers like [SEG 0] and inline placeholders like [[0]]...[[/0]] and [[ATOM_0]] exactly: always wrap the translated link/styled phrase with the matching [[n]] and [[/n]] tags (Example: "See [[0]]documentation[[/0]]." -> "请参阅[[0]]文档[[/0]]。"). Output only the translated text with no extra commentary.';
 
   const DEFAULT_CONFIG = {
     apiBaseUrl: 'http://127.0.0.1:80/v1',

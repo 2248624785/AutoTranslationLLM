@@ -36,7 +36,7 @@
     return '';
   }
 
-  async function parseSseStream(response) {
+  async function parseSseStream(response, onPartial) {
     if (!response.body || typeof response.body.getReader !== 'function') {
       const json = await response.json();
       return extractMessageText(json);
@@ -46,12 +46,31 @@
     const decoder = new TextDecoder('utf-8');
     let buffer = '';
     let content = '';
+    let reasoningContent = '';
+    let lastEmitAt = 0;
+    let lastEmittedLen = 0;
+
+    const maybeEmit = (deltaText, force) => {
+      if (typeof onPartial !== 'function') return;
+      const cleaned = stripThinkingTags(content);
+      if (!cleaned || cleaned.length === lastEmittedLen) return;
+      const now = Date.now();
+      const hasBoundary = /[\n。！？.!?]|\[SEG/i.test(deltaText || '');
+      if (force || hasBoundary || now - lastEmitAt >= 65) {
+        lastEmitAt = now;
+        lastEmittedLen = cleaned.length;
+        onPartial(cleaned);
+      }
+    };
 
     const processLine = (rawLine) => {
       const line = rawLine.trim();
       if (!line || !line.startsWith('data:')) return;
       const payload = line.slice(5).trim();
-      if (payload === '[DONE]') return;
+      if (payload === '[DONE]') {
+        maybeEmit('', true);
+        return;
+      }
       try {
         const chunk = JSON.parse(payload);
         const choice = chunk && chunk.choices && chunk.choices[0];
@@ -59,8 +78,15 @@
         const deltaText = extractDeltaContent(choice.delta);
         if (deltaText) {
           content += deltaText;
+          maybeEmit(deltaText, false);
         } else if (typeof choice.text === 'string') {
           content += choice.text;
+          maybeEmit(choice.text, false);
+        } else if (choice.delta) {
+          const r = choice.delta.reasoning_content || choice.delta.reasoning;
+          if (typeof r === 'string' && r) {
+            reasoningContent += r;
+          }
         }
       } catch (_) {
         // Ignore malformed keep-alive or partial SSE lines
@@ -86,12 +112,16 @@
           processLine(rawLine);
         }
       }
+      maybeEmit('', true);
     } finally {
       try {
         reader.releaseLock();
       } catch (_) {}
     }
 
+    if (!content.trim() && reasoningContent.trim()) {
+      return reasoningContent;
+    }
     return content;
   }
 
@@ -154,7 +184,10 @@
     }
   }
 
-  async function callOpenAiTranslate({ text, targetLang, sourceLang, tabId, externalController }) {
+  const LEGACY_PROMPT_PREFIX =
+    'You are a precise browser webpage translation engine. Translate the user text naturally and accurately into {{targetLang}}. Preserve all inline placeholder tokens like [[0]], [[/0]], [[ATOM_0]]';
+
+  async function callOpenAiTranslate({ text, targetLang, sourceLang, tabId, externalController, onPartial }) {
     const config = await loadConfig();
     const url = normalizeChatCompletionsUrl(config.apiBaseUrl);
     const targetLabel = getLanguageLabel(targetLang || config.targetLang);
@@ -163,9 +196,12 @@
         ? `Source language is ${getLanguageLabel(sourceLang)}. `
         : '';
 
+    const rawPrompt = (config.systemPrompt || '').trim();
+    const effectivePromptTemplate =
+      !rawPrompt || rawPrompt.startsWith(LEGACY_PROMPT_PREFIX) ? DEFAULT_SYSTEM_PROMPT : rawPrompt;
+
     const systemPrompt =
-      sourceHint +
-      (config.systemPrompt || DEFAULT_SYSTEM_PROMPT).replace(/\{\{targetLang\}\}/g, targetLabel);
+      sourceHint + effectivePromptTemplate.replace(/\{\{targetLang\}\}/g, targetLabel);
 
     const extraBody = parseExtraBodyJson(config.extraBodyJson);
     const useStream = Boolean(config.stream);
@@ -210,7 +246,9 @@
         throw new Error(`HTTP ${response.status} ${response.statusText}${errBody ? ': ' + errBody.slice(0, 180) : ''}`);
       }
 
-      const rawOutput = useStream ? await parseSseStream(response) : extractMessageText(await response.json());
+      const rawOutput = useStream
+        ? await parseSseStream(response, onPartial)
+        : extractMessageText(await response.json());
       const cleaned = stripThinkingTags(rawOutput);
       if (!cleaned) {
         throw new Error('模型返回内容为空（若开启了思考/推理模式，请调大输出 Max Tokens 或切换推理档位）');
@@ -508,7 +546,20 @@
           targetLang: msg.targetLang,
           sourceLang: msg.sourceLang,
           tabId,
-          externalController: controller
+          externalController: controller,
+          onPartial: (partialText) => {
+            if (!disconnected && partialText) {
+              try {
+                port.postMessage({
+                  type: 'LT_LLM_STREAM_CHUNK',
+                  requestId: msg.requestId,
+                  text: partialText
+                });
+              } catch (_) {
+                disconnected = true;
+              }
+            }
+          }
         })
           .then((result) => {
             if (!disconnected) {

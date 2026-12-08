@@ -11,6 +11,7 @@ import {
   normalizeChatCompletionsUrl,
   normalizeModelsUrl,
   parseExtraBodyJson,
+  parsePartialTranslatedSegments,
   parseTranslatedSegments,
   resolveContextMenuVisibility,
   stripThinkingTags,
@@ -163,22 +164,65 @@ test('stripThinkingTags and extractChatResponseText handle Qwen <think> and Gemm
   );
 });
 
-test('normalizeAndBalancePlaceholderParts detects unclosed openings and repairs malformed brackets safely', () => {
-  const unclosedLink = normalizeAndBalancePlaceholderParts(
+test('normalizeAndBalancePlaceholderParts detects unclosed openings, repairs malformed brackets, and auto-closes bounded phrases safely', () => {
+  // Long multi-sentence unclosed [[0]] must be dropped so it never swallows the whole paragraph
+  const unclosedLong = normalizeAndBalancePlaceholderParts(
     '[[0]]乔治·华盛顿在18世纪被描绘了数次。例如[[5]]雅典图画馆肖像[[/5]]，引用[1]。',
-    ['0', '5']
+    ['0', '5'],
+    { wrapSourceLengths: { '0': 25, '5': 10 } }
   );
-  assert.equal(unclosedLink.parts[0], '[[0]]');
-  assert.equal(unclosedLink.unclosedOpenIndices.has(0), true);
-  assert.equal(unclosedLink.unclosedOpenIndices.has(unclosedLink.parts.indexOf('[[5]]')), false);
-  assert.equal(unclosedLink.parts.join('').includes('[1]'), true);
+  assert.equal(unclosedLong.parts[0], '[[0]]');
+  assert.equal(unclosedLong.unclosedOpenIndices.has(0), true);
+  assert.equal(unclosedLong.unclosedOpenIndices.has(unclosedLong.parts.indexOf('[[5]]')), false);
+  assert.equal(unclosedLong.parts.join('').includes('[1]'), true);
 
+  // Short bounded unclosed [[0]] / [[1]] before next tag or clause end auto-closes cleanly
+  const unclosedHatnote = normalizeAndBalancePlaceholderParts(
+    '"HK"重定向至此处。其他用途，请参阅[[0]]香港（歧义词）和[[1]]HK（歧义词）。',
+    ['0', '1'],
+    { wrapSourceLengths: { '0': 26, '1': 19 } }
+  );
+  assert.equal(unclosedHatnote.unclosedOpenIndices.size, 0);
+  assert.equal(
+    unclosedHatnote.parts.join(''),
+    '"HK"重定向至此处。其他用途，请参阅[[0]]香港（歧义词）[[/0]]和[[1]]HK（歧义词）[[/1]]。'
+  );
+
+  // Repairs malformed brackets and cleans stray ]] artifacts without breaking [16] citations
   const repairedBrackets = normalizeAndBalancePlaceholderParts(
-    '[[0]第一段[/0] 以及 [[1]]第二段[/1]] 还有 [/99]',
+    '[[0]第一段[/0] 以及 [1]]第二段[[/1 还有 1941]] 与 [16]',
     ['0', '1']
   );
-  assert.deepEqual(repairedBrackets.parts, ['[[0]]', '第一段', '[[/0]]', ' 以及 ', '[[1]]', '第二段', '[[/1]]', ' 还有 ']);
+  assert.deepEqual(repairedBrackets.parts, [
+    '[[0]]',
+    '第一段',
+    '[[/0]]',
+    ' 以及 ',
+    '[[1]]',
+    '第二段',
+    '[[/1]]',
+    ' 还有 1941 与 [16]',
+  ]);
   assert.equal(repairedBrackets.unclosedOpenIndices.size, 0);
+});
+
+test('parsePartialTranslatedSegments streams complete and in-progress segments incrementally', () => {
+  const segs = [
+    { id: 1, text: 'First sentence.' },
+    { id: 2, text: 'Second sentence.' },
+    { id: 3, text: 'Third sentence.' },
+  ];
+
+  const partial = parsePartialTranslatedSegments(
+    '[SEG 0]\n第一句。\n\n[SEG 1]\n第二句正在生成[[0',
+    segs
+  );
+  assert.deepEqual(partial.get(1), { text: '第一句。', complete: true });
+  assert.deepEqual(partial.get(2), { text: '第二句正在生成', complete: false });
+  assert.equal(partial.has(3), false);
+
+  const singlePartial = parsePartialTranslatedSegments('第一段流式输出[SEG', [{ id: 9, text: 'Single block.' }]);
+  assert.deepEqual(singlePartial.get(9), { text: '第一段流式输出', complete: false });
 });
 
 test('resolveContextMenuVisibility maps all, page, selection, and none modes accurately', () => {

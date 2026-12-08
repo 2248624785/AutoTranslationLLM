@@ -413,7 +413,14 @@
         const idx = wrapCounter++;
         const openToken = `[[${idx}]]`;
         const closeToken = `[[/${idx}]]`;
-        placeholders.set(String(idx), { type: 'wrap', tag, containsLink, template });
+        const sourceInnerText = inner.replace(/\[\[(?:ATOM_\d+|\/?\d+)\]\]/g, '').replace(/\s+/g, ' ').trim();
+        placeholders.set(String(idx), {
+          type: 'wrap',
+          tag,
+          containsLink,
+          template,
+          sourceInnerText
+        });
         return `${openToken}${inner}${closeToken}`;
       }
       return Array.from(node.childNodes).map(walk).join('');
@@ -460,7 +467,96 @@
     };
   }
 
-  function buildFragmentFromTranslation(translatedText, placeholders, leadingAtoms = [], trailingAtoms = []) {
+  function sanitizeStreamingTextTail(text) {
+    return String(text || '').replace(/(\[\[?\/?(?:ATOM_)?[A-Za-z0-9_]*|\[SEG(?:\s+\d*)?)$/i, '');
+  }
+
+  function escapeRegExp(str) {
+    return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function buildLinkFallbackCandidates(sourceInnerText) {
+    const raw = String(sourceInnerText || '').trim();
+    if (!raw || raw.length < 2) return [];
+    const candidates = [];
+    candidates.push(new RegExp(escapeRegExp(raw), 'g'));
+    const paren = raw.match(/^(.+?)\s*\(([^)]+)\)$/);
+    if (paren && paren[1].trim().length >= 2) {
+      candidates.push(new RegExp(`${escapeRegExp(paren[1].trim())}\\s*[（(][^）)]+[）)]`, 'g'));
+    }
+    return candidates;
+  }
+
+  function recoverOmittedLinkPlaceholders(frag, placeholders, usedWrapIds) {
+    const missing = [];
+    for (const [id, entry] of placeholders.entries()) {
+      if (entry && entry.type === 'wrap' && entry.containsLink && !usedWrapIds.has(id) && entry.sourceInnerText) {
+        missing.push(entry);
+      }
+    }
+    if (missing.length === 0) return;
+
+    for (const entry of missing) {
+      const patterns = buildLinkFallbackCandidates(entry.sourceInnerText);
+      for (const regex of patterns) {
+        const walker = document.createTreeWalker(frag, NodeFilter.SHOW_TEXT);
+        const matches = [];
+        let node;
+        while ((node = walker.nextNode())) {
+          let insideLink = false;
+          let p = node.parentNode;
+          while (p && p !== frag) {
+            if (p.tagName === 'A') {
+              insideLink = true;
+              break;
+            }
+            p = p.parentNode;
+          }
+          if (insideLink) continue;
+
+          const text = node.nodeValue || '';
+          regex.lastIndex = 0;
+          let m;
+          while ((m = regex.exec(text)) !== null) {
+            matches.push({ node, start: m.index, end: m.index + m[0].length, matchedText: m[0] });
+            if (m[0].length === 0) break;
+          }
+        }
+
+        if (matches.length === 1) {
+          const hit = matches[0];
+          const val = hit.node.nodeValue || '';
+          const parent = hit.node.parentNode;
+          if (!parent) break;
+          const before = val.slice(0, hit.start);
+          const after = val.slice(hit.end);
+          const clone = entry.template.cloneNode(true);
+          let insertContainer = clone;
+          while (insertContainer.firstElementChild) {
+            insertContainer = insertContainer.firstElementChild;
+          }
+          insertContainer.appendChild(document.createTextNode(hit.matchedText));
+
+          const replacementFrag = document.createDocumentFragment();
+          if (before) replacementFrag.appendChild(document.createTextNode(before));
+          replacementFrag.appendChild(clone);
+          if (after) replacementFrag.appendChild(document.createTextNode(after));
+          parent.replaceChild(replacementFrag, hit.node);
+          break;
+        }
+      }
+    }
+  }
+
+  function buildFragmentFromTranslation(
+    translatedText,
+    placeholders,
+    leadingAtoms = [],
+    trailingAtoms = [],
+    options = {}
+  ) {
+    const isStreaming = Boolean(options && options.isStreaming);
+    const sourceHasDoubleBrackets = Boolean(options && options.sourceHasDoubleBrackets);
     const frag = document.createDocumentFragment();
 
     for (const atom of leadingAtoms) {
@@ -476,24 +572,100 @@
       .replace(/\[\[\s*(ATOM_\d+)\s*\]\]/g, '[[$1]]')
       .replace(/^\s*\[SEG\s+\d+\]\s*:?\s*/i, '');
 
-    // Recover malformed half-double-bracket opens like [[0] and single/half closes like [/0] or [/0]]
+    if (isStreaming) {
+      normalized = sanitizeStreamingTextTail(normalized);
+    }
+
+    // Recover malformed half-double-bracket tags ([[0], [0]], [[/0, [/0]], [/0], and paired [0]...[/0])
     // without touching intact [[0]] / [[/0]] tags or single-bracket citations like [1].
     normalized = normalized
-      .replace(/\[\[\s*(\d+)\s*\]\]|\[\[\s*(\d+)\s*\]/g, (_full, exactId, halfOpenId) => {
+      .replace(/\[\[\s*(\d+)\s*\]\]|\[\[\s*(\d+)\s*\]|(?<!\[)\[\s*(\d+)\s*\]\]/g, (_full, exactId, halfRightId, halfLeftId) => {
         if (exactId !== undefined) return `[[${exactId}]]`;
-        return placeholders.has(halfOpenId) ? `[[${halfOpenId}]]` : '';
+        const id = halfRightId !== undefined ? halfRightId : halfLeftId;
+        return placeholders.has(id) ? `[[${id}]]` : '';
       })
       .replace(
-        /\[\[\s*\/\s*(\d+)\s*\]\]|\[\s*\/\s*(\d+)\s*\]\]|\[\s*\/\s*(\d+)\s*\]/g,
-        (_full, doubleId, halfCloseId, singleId) => {
+        /\[\[\s*\/\s*(\d+)\s*\]\]|\[\s*\/\s*(\d+)\s*\]\]|\[\[\s*\/\s*(\d+)\s*\](?!\])|\[\s*\/\s*(\d+)\s*\]|\[\[\s*\/\s*(\d+)(?=[\s.,;!?。！？，、]|$)/g,
+        (_full, doubleId, halfCloseId, halfOpenSlashId, singleId, bareSlashId) => {
           if (doubleId !== undefined) return `[[/${doubleId}]]`;
-          const id = halfCloseId !== undefined ? halfCloseId : singleId;
+          const id = halfCloseId ?? halfOpenSlashId ?? singleId ?? bareSlashId;
           return placeholders.has(id) ? `[[/${id}]]` : '';
         }
       );
 
+    normalized = normalized.replace(/(?<!\[)\[(\d+)\](?!\])/g, (full, id, offset, whole) => {
+      if (!placeholders.has(id)) return full;
+      const after = whole.slice(offset + full.length);
+      return after.includes(`[[/${id}]]`) ? `[[${id}]]` : full;
+    });
+
+    if (placeholders.size > 0 && !sourceHasDoubleBrackets) {
+      normalized = normalized
+        .replace(/(?<!\[)\[\[(?!\d+\]\]|\/\d+\]\]|ATOM_\d+\]\])/g, '')
+        .replace(/(?<!\[\[\d+|\[\[\/\d+|\[\[ATOM_\d+)\]\](?!\])/g, '');
+    }
+
     const tokenRegex = /(\[\[ATOM_\d+\]\]|\[\[\d+\]\]|\[\[\/\d+\]\])/g;
-    const parts = normalized.split(tokenRegex);
+    const parts = normalized.split(tokenRegex).filter(Boolean);
+
+    if (!isStreaming) {
+      for (let idx = 0; idx < parts.length; idx++) {
+        const openMatch = parts[idx].match(/^\[\[(\d+)\]\]$/);
+        if (!openMatch) continue;
+        const id = openMatch[1];
+        const entry = placeholders.get(id);
+        if (!entry || !entry.template) continue;
+
+        let matchedClose = false;
+        for (let j = idx + 1; j < parts.length; j++) {
+          if (parts[j] === `[[/${id}]]`) {
+            matchedClose = true;
+            break;
+          }
+        }
+        if (matchedClose) continue;
+
+        const sourceLen = entry.sourceInnerText ? entry.sourceInnerText.length : 24;
+        const maxSpan = Math.max(48, sourceLen * 2.5);
+        let accLen = 0;
+        let insertAt = -1;
+        for (let j = idx + 1; j < parts.length; j++) {
+          const p = parts[j];
+          if (/^\[\[/.test(p)) {
+            insertAt = j;
+            break;
+          }
+          const sentenceBreak = p.search(/[。！？.!?\n]/);
+          if (sentenceBreak !== -1) {
+            const after = p.slice(sentenceBreak);
+            const restIsOnlyPunct =
+              /^[。！？.!?\s]*$/.test(after) &&
+              parts.slice(j + 1).every((tail) => /^[。！？.!?\s]*$/.test(tail));
+            if (restIsOnlyPunct && accLen + sentenceBreak <= maxSpan && sentenceBreak > 0) {
+              const before = p.slice(0, sentenceBreak);
+              parts.splice(j, 1, before, `[[/${id}]]`, after);
+              insertAt = -2;
+            }
+            break;
+          }
+          accLen += p.length;
+          if (accLen > maxSpan) {
+            break;
+          }
+        }
+        if (insertAt > idx) {
+          const prev = parts[insertAt - 1];
+          const conn = prev ? prev.match(/^(.*?)(\s*(?:和|与|及|and|or)\s*)$/i) : null;
+          if (conn && conn[1]) {
+            parts.splice(insertAt - 1, 1, conn[1], `[[/${id}]]`, conn[2]);
+          } else {
+            parts.splice(insertAt, 0, `[[/${id}]]`);
+          }
+        } else if (insertAt === -1 && accLen > 0 && accLen <= maxSpan) {
+          parts.push(`[[/${id}]]`);
+        }
+      }
+    }
 
     // Pre-pass: detect unclosed opening [[id]] tags so a dropped closing tag from an LLM
     // never wraps the entire remaining paragraph in an unclosed <a> / <i> / <b>.
@@ -524,6 +696,7 @@
     const unclosedOpenIndices = new Set(simStack.map((item) => item.partIndex));
 
     const stack = [{ container: frag, wrapId: null, containsLink: false }];
+    const usedWrapIds = new Set();
 
     for (let idx = 0; idx < parts.length; idx++) {
       const part = parts[idx];
@@ -543,6 +716,7 @@
         const id = openMatch[1];
         const entry = placeholders.get(id);
         if (entry && entry.template) {
+          usedWrapIds.add(id);
           const isLink = Boolean(entry.containsLink || entry.tag === 'A');
           if (isLink) {
             for (let i = stack.length - 1; i >= 1; i--) {
@@ -574,6 +748,10 @@
         continue;
       }
       stack[stack.length - 1].container.appendChild(document.createTextNode(part));
+    }
+
+    if (!isStreaming) {
+      recoverOmittedLinkPlaceholders(frag, placeholders, usedWrapIds);
     }
 
     for (const atom of trailingAtoms) {
@@ -640,12 +818,14 @@
         .filter((n) => !(n.nodeType === Node.ELEMENT_NODE && n.classList.contains('lt-bilingual-block')))
         .map((n) => n.cloneNode(true));
 
+      const sourceHasDoubleBrackets = /\[\[|\]\]/.test(serialized.renderTarget.textContent || '');
       state.records.set(id, {
         id,
         kind: 'element',
         element: current,
         renderTarget: serialized.renderTarget,
         sourceText: serialized.text,
+        sourceHasDoubleBrackets,
         placeholders: serialized.placeholders,
         leadingAtoms: serialized.leadingAtoms,
         trailingAtoms: serialized.trailingAtoms,
@@ -743,7 +923,7 @@
     }
   }
 
-  function applyBlockRender(record, mode) {
+  function applyBlockRender(record, mode, isStreaming = false) {
     if (record.kind === 'textnode') {
       applyTextNodeRender(record, mode);
       return;
@@ -767,6 +947,11 @@
       return;
     }
 
+    const fragOptions = {
+      isStreaming: Boolean(isStreaming),
+      sourceHasDoubleBrackets: Boolean(record.sourceHasDoubleBrackets)
+    };
+
     if (mode === 'replace') {
       targetEl.innerHTML = '';
       targetEl.appendChild(
@@ -774,7 +959,8 @@
           record.translatedText,
           record.placeholders,
           record.leadingAtoms,
-          record.trailingAtoms
+          record.trailingAtoms,
+          fragOptions
         )
       );
       hostEl.setAttribute('data-lt-mode', 'replace');
@@ -810,7 +996,8 @@
           record.translatedText,
           record.placeholders,
           record.leadingAtoms,
-          record.trailingAtoms
+          record.trailingAtoms,
+          fragOptions
         )
       );
       hostEl.appendChild(wrapper);
@@ -905,7 +1092,53 @@
     return output;
   }
 
-  function translateViaPort({ text, targetLang, sourceLang, requestId }) {
+  function parsePartialBatchReply(partialReply, batch) {
+    const cleaned = String(partialReply || '').trim();
+    const output = new Map();
+    if (!cleaned || batch.length === 0) return output;
+
+    if (batch.length === 1) {
+      const single = sanitizeStreamingTextTail(cleaned.replace(/^\s*\[SEG\s+0\]\s*:?\s*\n?/i, '')).trim();
+      if (single) {
+        output.set(batch[0].id, { text: single, complete: false });
+      }
+      return output;
+    }
+
+    const regex = /\[\s*SEG\s+(\d+)\s*\]\s*:?\s*\n?/gi;
+    const hits = [];
+    let m;
+    while ((m = regex.exec(cleaned)) !== null) {
+      hits.push({ idx: Number(m[1]), start: m.index, contentStart: m.index + m[0].length });
+    }
+
+    if (hits.length > 0) {
+      for (let i = 0; i < hits.length; i++) {
+        const cur = hits[i];
+        const next = hits[i + 1];
+        const isComplete = Boolean(next);
+        const rawSlice = cleaned.slice(cur.contentStart, next ? next.start : cleaned.length);
+        const text = (isComplete ? rawSlice : sanitizeStreamingTextTail(rawSlice)).trim();
+        if (batch[cur.idx] && text) {
+          output.set(batch[cur.idx].id, { text, complete: isComplete });
+        }
+      }
+      return output;
+    }
+
+    const parts = cleaned.split(/\n{2,}/);
+    for (let i = 0; i < parts.length && i < batch.length; i++) {
+      const isComplete = i < parts.length - 1;
+      const raw = parts[i];
+      const text = (isComplete ? raw : sanitizeStreamingTextTail(raw)).trim();
+      if (text) {
+        output.set(batch[i].id, { text, complete: isComplete });
+      }
+    }
+    return output;
+  }
+
+  function translateViaPort({ text, targetLang, sourceLang, requestId, onChunk }) {
     if (!ext || !ext.runtime || typeof ext.runtime.connect !== 'function') {
       return sendRuntimeMessage({
         type: 'LT_LLM_TRANSLATE',
@@ -935,6 +1168,12 @@
       port.onMessage.addListener((msg) => {
         if (!msg) return;
         if (msg.type === 'LT_PORT_PING') {
+          return;
+        }
+        if (msg.type === 'LT_LLM_STREAM_CHUNK' && msg.requestId === requestId) {
+          if (typeof onChunk === 'function' && typeof msg.text === 'string') {
+            onChunk(msg.text);
+          }
           return;
         }
         if (msg.type === 'LT_LLM_RESULT' && msg.requestId === requestId) {
@@ -1043,11 +1282,36 @@
         if (state.runToken !== token) return;
         const batch = batches[nextBatchIdx++];
         const promptText = formatBatchPrompt(batch);
+        const streamCompletedIds = new Set();
+
         const resp = await translateViaPort({
           text: promptText,
           targetLang: state.targetLang,
           sourceLang: state.sourceLang === 'auto' ? state.detectedLang : state.sourceLang,
-          requestId: `${token}-${nextBatchIdx}`
+          requestId: `${token}-${nextBatchIdx}`,
+          onChunk: (partialText) => {
+            if (state.runToken !== token) return;
+            const updates = parsePartialBatchReply(partialText, batch);
+            let changed = false;
+            for (const rec of batch) {
+              const upd = updates.get(rec.id);
+              if (!upd || !upd.text) continue;
+              if (rec.translatedText !== upd.text) {
+                rec.translatedText = upd.text;
+                rec.translatedTargetLang = state.targetLang;
+                applyBlockRender(rec, state.viewMode, !upd.complete);
+                changed = true;
+              }
+              if (upd.complete && !streamCompletedIds.has(rec.id)) {
+                streamCompletedIds.add(rec.id);
+                state.doneBlocks++;
+                changed = true;
+              }
+            }
+            if (changed) {
+              notifyProgress();
+            }
+          }
         });
 
         if (state.runToken !== token) return;
@@ -1059,8 +1323,10 @@
         for (const rec of batch) {
           rec.translatedText = parsedMap.get(rec.id) || rec.sourceText;
           rec.translatedTargetLang = state.targetLang;
-          applyBlockRender(rec, state.viewMode);
-          state.doneBlocks++;
+          applyBlockRender(rec, state.viewMode, false);
+          if (!streamCompletedIds.has(rec.id)) {
+            state.doneBlocks++;
+          }
         }
         notifyProgress();
       }
@@ -1320,7 +1586,10 @@
         text: selectedText,
         targetLang: config.targetLang,
         sourceLang: 'auto',
-        requestId: `sel-${Date.now()}`
+        requestId: `sel-${Date.now()}`,
+        onChunk: (partialText) => {
+          renderBox(partialText, false);
+        }
       });
       if (!resp || !resp.ok) throw new Error((resp && resp.error) || '翻译失败');
       renderBox(resp.text, false);
@@ -1411,6 +1680,8 @@
     serializeBlockWithPlaceholders,
     buildFragmentFromTranslation,
     parseBatchReply,
+    parsePartialBatchReply,
+    startTranslation,
     getState: () => state
   };
 

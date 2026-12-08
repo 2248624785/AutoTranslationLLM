@@ -1,10 +1,10 @@
 {
   "version": "1.0.0",
-  "extensionId": "bplfijfcobjjonoppigcpdeoijooddib",
-  "zipSize": 42221,
-  "xpiSize": 42221,
-  "crxSize": 42814,
-  "zipSha256": "21aaa3c7700206c0e87119299d29f1924e90422dd8cb703b915e5ce13c3969ef",
-  "xpiSha256": "21aaa3c7700206c0e87119299d29f1924e90422dd8cb703b915e5ce13c3969ef",
-  "crxSha256": "ba48bff05299e72d74a814f07d99045049158fd24fa7be67fc806bc2a2a1bcae"
+  "extensionId": "pfhdcpgpdedialmnjeeeinmplfodefmh",
+  "zipSize": 44968,
+  "xpiSize": 44968,
+  "crxSize": 45561,
+  "zipSha256": "3f93b669131c5f3d6a7b2ab8970517de45e2b3d1cd060ba1ff409484f5839655",
+  "xpiSha256": "3f93b669131c5f3d6a7b2ab8970517de45e2b3d1cd060ba1ff409484f5839655",
+  "crxSha256": "ce847f2dfb52172b50b6f979760c7acb3090137dbe7a3cd3fb0ce9f995379b20"
 }
