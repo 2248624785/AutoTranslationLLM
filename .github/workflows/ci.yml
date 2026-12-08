@@ -90,12 +90,12 @@ jobs:
         run: |
           FILES=(
             public/downloads/AutoTranslationLLM.zip
-            public/downloads/AutoTranslationLLM-Unsign.xpi
+            public/downloads/AutoTranslationLLM_Unsign.xpi
             public/downloads/AutoTranslationLLM.crx
             public/downloads/packages.json
           )
-          if [ -f public/downloads/AutoTranslationLLM-Signed.xpi ]; then
-            FILES+=(public/downloads/AutoTranslationLLM-Signed.xpi)
+          if [ -f public/downloads/AutoTranslationLLM_AMO_Signed.xpi ]; then
+            FILES+=(public/downloads/AutoTranslationLLM_AMO_Signed.xpi)
           fi
 
           git config user.name "github-actions[bot]"

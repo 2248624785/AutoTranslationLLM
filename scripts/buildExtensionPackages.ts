@@ -105,7 +105,7 @@ if (format === 'all' || format === 'zip') {
 
 if (format === 'all' || format === 'xpi') {
   const xpiBuffer = Buffer.from(zipBuffer);
-  fs.writeFileSync(path.join(outDir, 'AutoTranslationLLM-Unsign.xpi'), xpiBuffer);
+  fs.writeFileSync(path.join(outDir, 'AutoTranslationLLM_Unsign.xpi'), xpiBuffer);
   nextMeta.xpiSize = xpiBuffer.length;
   nextMeta.xpiSha256 = sha256Hex(xpiBuffer);
 }

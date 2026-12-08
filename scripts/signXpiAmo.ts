@@ -58,8 +58,8 @@ async function main() {
   const rootDir = path.resolve(__dirname, '..');
   const extDir = path.join(rootDir, 'extension');
   const outDir = path.join(rootDir, 'public', 'downloads');
-  const unsignedXpiPath = path.join(outDir, 'AutoTranslationLLM-Unsign.xpi');
-  const signedXpiPath = path.join(outDir, 'AutoTranslationLLM-Signed.xpi');
+  const unsignedXpiPath = path.join(outDir, 'AutoTranslationLLM_Unsign.xpi');
+  const signedXpiPath = path.join(outDir, 'AutoTranslationLLM_AMO_Signed.xpi');
 
   if (!fs.existsSync(unsignedXpiPath)) {
     throw new Error(`Unsigned XPI not found at ${unsignedXpiPath}. Run "npm run build:xpi" first.`);
@@ -69,7 +69,7 @@ async function main() {
     version?: string;
     browser_specific_settings?: { gecko?: { id?: string } };
   };
-  const addonId = manifest.browser_specific_settings?.gecko?.id || 'autotranslationllm@local.llm';
+  const addonId = manifest.browser_specific_settings?.gecko?.id || 'AutoTranslationLLM@2248624785.github.io';
   const version = manifest.version || '1.0.0';
   const channel = process.env.AMO_CHANNEL?.trim() || 'unlisted';
 
@@ -77,7 +77,7 @@ async function main() {
 
   const xpiData = fs.readFileSync(unsignedXpiPath);
   const form = new FormData();
-  form.append('upload', new Blob([xpiData], { type: 'application/x-xpinstall' }), 'autotranslationllm.xpi');
+  form.append('upload', new Blob([xpiData], { type: 'application/x-xpinstall' }), 'AutoTranslationLLM_Unsign.xpi');
   form.append('channel', channel);
 
   const uploadRes = await amoFetch(`${AMO_API_BASE}/addons/upload/`, { method: 'POST', body: form }, issuer, secret);
