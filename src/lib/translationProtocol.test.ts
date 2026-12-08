@@ -204,6 +204,32 @@ test('normalizeAndBalancePlaceholderParts detects unclosed openings, repairs mal
     ' 还有 1941 与 [16]',
   ]);
   assert.equal(repairedBrackets.unclosedOpenIndices.size, 0);
+
+  // Protects valid tokens adjacent to literal '[' or ']' (e.g. [[1]][[2]][[[/2]]e[[3]]][[/3]][[/1]])
+  const preservedNestedCite = normalizeAndBalancePlaceholderParts(
+    '[[1]][[2]][[[/2]]e[[3]]][[/3]][[/1]]',
+    ['1', '2', '3']
+  );
+  assert.deepEqual(preservedNestedCite.parts, [
+    '[[1]]',
+    '[[2]]',
+    '[',
+    '[[/2]]',
+    'e',
+    '[[3]]',
+    ']',
+    '[[/3]]',
+    '[[/1]]',
+  ]);
+
+  // Repairs CJK-adjacent broken closing tags ([[/8至) and [/1e[[2] leaks cleanly
+  const cjkClosingAndBracketLeak = normalizeAndBalancePlaceholderParts(
+    '时间为[[8]]1941[[/8至[[9]]1945[[/9]]，香港[[1]][/1e[[2]中国',
+    ['1', '2', '8', '9']
+  );
+  assert.equal(cjkClosingAndBracketLeak.parts.join(''), '时间为[[8]]1941[[/8]]至[[9]]1945[[/9]]，香港[[1]][[/1]]e[[2]]中国[[/2]]');
+  const plainLeakText = cjkClosingAndBracketLeak.parts.filter((p) => !p.startsWith('[[')).join('');
+  assert.equal(plainLeakText, '时间为1941至1945，香港e中国');
 });
 
 test('parsePartialTranslatedSegments streams complete and in-progress segments incrementally', () => {

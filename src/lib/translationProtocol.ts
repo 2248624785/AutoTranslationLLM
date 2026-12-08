@@ -444,37 +444,76 @@ export function normalizeAndBalancePlaceholderParts(
     normalized = sanitizeStreamingTextTail(normalized);
   }
 
-  // Recover malformed brackets: [[0], [0]], [[/0, [/0]], [/0], and paired [0]...[/0]
-  normalized = normalized
-    .replace(/\[\[\s*(\d+)\s*\]\]|\[\[\s*(\d+)\s*\]|(?<!\[)\[\s*(\d+)\s*\]\]/g, (_full, exactId, halfRightId, halfLeftId) => {
-      if (exactId !== undefined) return `[[${exactId}]]`;
-      const id = halfRightId !== undefined ? halfRightId : halfLeftId;
-      return validIds.has(id) ? `[[${id}]]` : '';
-    })
-    .replace(
-      /\[\[\s*\/\s*(\d+)\s*\]\]|\[\s*\/\s*(\d+)\s*\]\]|\[\[\s*\/\s*(\d+)\s*\](?!\])|\[\s*\/\s*(\d+)\s*\]|\[\[\s*\/\s*(\d+)(?=[\s.,;!?。！？，、]|$)/g,
-      (_full, doubleId, halfCloseId, halfOpenSlashId, singleId, bareSlashId) => {
-        if (doubleId !== undefined) return `[[/${doubleId}]]`;
-        const id = halfCloseId ?? halfOpenSlashId ?? singleId ?? bareSlashId;
-        return validIds.has(id) ? `[[/${id}]]` : '';
+  const tokenRegex = /(\[\[ATOM_\d+\]\]|\[\[\d+\]\]|\[\[\/\d+\]\])/g;
+
+  const isTokenPart = (part: string): boolean => /^\[\[(?:ATOM_\d+|\d+|\/\d+)\]\]$/.test(part);
+
+  // Token-protect already-intact [[n]], [[/n]], [[ATOM_n]] markers first so adjacent literal
+  // brackets (e.g. Wikipedia's [[1]][[2]][[[/2]]e[[3]]][[/3]][[/1]]) never corrupt valid tags.
+  const repairPlainChunk = (chunk: string): string =>
+    chunk
+      .replace(
+        /\[\[\s*(ATOM_\d+)\s*\]|(?<!\[)\[\s*(ATOM_\d+)\s*\]\]|(?<!\[)\[\s*(ATOM_\d+)\s*\](?!\])/g,
+        (_full, a, b, c) => `[[${a ?? b ?? c}]]`
+      )
+      .replace(
+        /\[\[\s*(\d+)\s*\]|(?<!\[)\[\s*(\d+)\s*\]\]|\[\[\s*(\d+)(?=[\s\u4e00-\u9fffA-Za-z.,;!?。！？，、]|$)/g,
+        (_full, halfRightId, halfLeftId, bareOpenId) => {
+          const id = halfRightId ?? halfLeftId ?? bareOpenId;
+          return validIds.has(id) ? `[[${id}]]` : '';
+        }
+      )
+      .replace(
+        /\[\s*\/\s*(\d+)\s*\]\]|\[\[\s*\/\s*(\d+)\s*\](?!\])|\[\s*\/\s*(\d+)\s*\]|\[\[\s*\/\s*(\d+)(?=\D|$)/g,
+        (_full, halfCloseId, halfOpenSlashId, singleId, bareSlashId) => {
+          const id = halfCloseId ?? halfOpenSlashId ?? singleId ?? bareSlashId;
+          return validIds.has(id) ? `[[/${id}]]` : '';
+        }
+      )
+      .replace(/(?<!\[)\[\s*\/\s*(\d+)(?=[^\d\]]|$)/g, (full, id) => {
+        return validIds.has(id) ? `[[/${id}]]` : full;
+      });
+
+  let parts: string[] = [];
+  for (const segment of normalized.split(tokenRegex)) {
+    if (!segment) continue;
+    if (isTokenPart(segment)) {
+      parts.push(segment);
+    } else {
+      for (const sub of repairPlainChunk(segment).split(tokenRegex)) {
+        if (sub) parts.push(sub);
       }
-    );
-
-  // Recover paired single-bracket [0]...[[/0]] without touching standalone citations like [1] or [16]
-  normalized = normalized.replace(/(?<!\[)\[(\d+)\](?!\])/g, (full, id, offset: number, whole: string) => {
-    if (!validIds.has(id)) return full;
-    const after = whole.slice(offset + full.length);
-    return after.includes(`[[/${id}]]`) ? `[[${id}]]` : full;
-  });
-
-  if (validIds.size > 0 && !sourceHasDoubleBrackets) {
-    normalized = normalized
-      .replace(/(?<!\[)\[\[(?!\d+\]\]|\/\d+\]\]|ATOM_\d+\]\])/g, '')
-      .replace(/(?<!\[\[\d+|\[\[\/\d+|\[\[ATOM_\d+)\]\](?!\])/g, '');
+    }
   }
 
-  const tokenRegex = /(\[\[ATOM_\d+\]\]|\[\[\d+\]\]|\[\[\/\d+\]\])/g;
-  const parts = normalized.split(tokenRegex).filter(Boolean);
+  // Recover paired single-bracket [0]...[[/0]] without touching standalone citations like [1] or [16]
+  const singleFixedParts: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (isTokenPart(part)) {
+      singleFixedParts.push(part);
+      continue;
+    }
+    const replaced = part.replace(/(?<!\[)\[(\d+)\](?!\])/g, (full, id, offset: number, whole: string) => {
+      if (!validIds.has(id)) return full;
+      const afterSame = whole.slice(offset + full.length);
+      if (afterSame.includes(`[[/${id}]]`)) return `[[${id}]]`;
+      for (let k = i + 1; k < parts.length; k++) {
+        if (parts[k] === `[[/${id}]]`) return `[[${id}]]`;
+      }
+      return full;
+    });
+    for (const sub of replaced.split(tokenRegex)) {
+      if (!sub) continue;
+      if (!isTokenPart(sub) && validIds.size > 0 && !sourceHasDoubleBrackets) {
+        const cleanedText = sub.replace(/\[\[|\]\]/g, '');
+        if (cleanedText) singleFixedParts.push(cleanedText);
+      } else {
+        singleFixedParts.push(sub);
+      }
+    }
+  }
+  parts = singleFixedParts;
 
   if (!isStreaming) {
     // Attempt bounded auto-close for unclosed [[id]] before next placeholder or short clause end
