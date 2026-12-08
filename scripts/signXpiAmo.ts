@@ -58,8 +58,8 @@ async function main() {
   const rootDir = path.resolve(__dirname, '..');
   const extDir = path.join(rootDir, 'extension');
   const outDir = path.join(rootDir, 'public', 'downloads');
-  const unsignedXpiPath = path.join(outDir, 'autotranslationllm.xpi');
-  const signedXpiPath = path.join(outDir, 'autotranslationllm-signed.xpi');
+  const unsignedXpiPath = path.join(outDir, 'AutoTranslationLLM-Unsign.xpi');
+  const signedXpiPath = path.join(outDir, 'AutoTranslationLLM-Signed.xpi');
 
   if (!fs.existsSync(unsignedXpiPath)) {
     throw new Error(`Unsigned XPI not found at ${unsignedXpiPath}. Run "npm run build:xpi" first.`);

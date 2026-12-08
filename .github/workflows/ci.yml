@@ -89,13 +89,13 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           FILES=(
-            public/downloads/autotranslationllm.zip
-            public/downloads/autotranslationllm.xpi
-            public/downloads/autotranslationllm.crx
+            public/downloads/AutoTranslationLLM.zip
+            public/downloads/AutoTranslationLLM-Unsign.xpi
+            public/downloads/AutoTranslationLLM.crx
             public/downloads/packages.json
           )
-          if [ -f public/downloads/autotranslationllm-signed.xpi ]; then
-            FILES+=(public/downloads/autotranslationllm-signed.xpi)
+          if [ -f public/downloads/AutoTranslationLLM-Signed.xpi ]; then
+            FILES+=(public/downloads/AutoTranslationLLM-Signed.xpi)
           fi
 
           git config user.name "github-actions[bot]"

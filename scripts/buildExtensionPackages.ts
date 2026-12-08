@@ -98,21 +98,21 @@ const nextMeta: PackagesMetadata = {
 };
 
 if (format === 'all' || format === 'zip') {
-  fs.writeFileSync(path.join(outDir, 'autotranslationllm.zip'), zipBuffer);
+  fs.writeFileSync(path.join(outDir, 'AutoTranslationLLM.zip'), zipBuffer);
   nextMeta.zipSize = zipBuffer.length;
   nextMeta.zipSha256 = sha256Hex(zipBuffer);
 }
 
 if (format === 'all' || format === 'xpi') {
   const xpiBuffer = Buffer.from(zipBuffer);
-  fs.writeFileSync(path.join(outDir, 'autotranslationllm.xpi'), xpiBuffer);
+  fs.writeFileSync(path.join(outDir, 'AutoTranslationLLM-Unsign.xpi'), xpiBuffer);
   nextMeta.xpiSize = xpiBuffer.length;
   nextMeta.xpiSha256 = sha256Hex(xpiBuffer);
 }
 
 if (format === 'all' || format === 'crx') {
   const { crxBuffer, extensionId } = buildCrx3Package(zipBuffer, crxPrivateKeyPem);
-  fs.writeFileSync(path.join(outDir, 'autotranslationllm.crx'), crxBuffer);
+  fs.writeFileSync(path.join(outDir, 'AutoTranslationLLM.crx'), crxBuffer);
   nextMeta.crxSize = crxBuffer.length;
   nextMeta.crxSha256 = sha256Hex(crxBuffer);
   nextMeta.extensionId = extensionId;
