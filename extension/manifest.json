@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "AutoTranslationLLM",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "使用 OpenAI 兼容的 API 接口（Ollama / LM Studio / llama.cpp / vLLM）来进行 AI 网页翻译。",
   "icons": {
     "16": "icons/icon16.png",
